@@ -1,4 +1,5 @@
 #import "FlutterPcmSoundPlugin.h"
+#import "PcmQueue.h"
 #import <AudioToolbox/AudioToolbox.h>
 
 #if TARGET_OS_IOS
@@ -15,6 +16,37 @@ typedef NS_ENUM(NSUInteger, LogLevel) {
     verbose = 3,
 };
 
+// Everything the render callback uses. It runs on a real-time thread, so it
+// must not lock, allocate, or send Objective-C messages.
+typedef struct {
+    PcmQueue queue;
+    size_t bytesPerFrame;
+    _Atomic(uint64_t) feedThreshold;
+    // The value of PcmQueueWritten when each event was last sent.
+    _Atomic(uint64_t) lastLowBufferFeed;
+    _Atomic(uint64_t) lastZeroFeed;
+    __unsafe_unretained dispatch_source_t eventSource;
+} PcmPlayback;
+
+typedef struct {
+    uint64_t feed;
+    uint64_t remainingFrames;
+    bool isLowBuffer;
+    bool isZero;
+} PcmEvents;
+
+static PcmEvents PendingEvents(PcmPlayback *playback)
+{
+    PcmEvents events;
+    events.feed = PcmQueueWritten(&playback->queue);
+    events.remainingFrames = PcmQueueLength(&playback->queue) / playback->bytesPerFrame;
+    events.isLowBuffer = events.remainingFrames <= atomic_load(&playback->feedThreshold)
+        && atomic_load(&playback->lastLowBufferFeed) != events.feed;
+    events.isZero = events.remainingFrames == 0
+        && atomic_load(&playback->lastZeroFeed) != events.feed;
+    return events;
+}
+
 @interface FlutterPcmSoundPlugin ()
 @property(nonatomic) NSObject<FlutterPluginRegistrar> *registrar;
 @property(nonatomic) FlutterMethodChannel *mMethodChannel;
@@ -22,12 +54,10 @@ typedef NS_ENUM(NSUInteger, LogLevel) {
 // Serializes all audio session and audio unit work, which can block.
 @property(nonatomic) dispatch_queue_t mAudioQueue;
 @property(nonatomic) AudioComponentInstance mAudioUnit;
-@property(nonatomic) NSMutableData *mSamples;
-@property(nonatomic) int mNumChannels; 
-@property(nonatomic) int mFeedThreshold; 
-@property(nonatomic) NSUInteger mTotalFeeds;
-@property(nonatomic) NSUInteger mLastLowBufferFeed;
-@property(nonatomic) NSUInteger mLastZeroFeed;
+@property(nonatomic) PcmPlayback *mPlayback;
+@property(nonatomic) dispatch_source_t mEventSource;
+@property(nonatomic) int mNumChannels;
+@property(nonatomic) int mFeedThreshold;
 @property(nonatomic) bool mDidSetup;
 // From entering the background until the app is active again. Starting any
 // earlier, such as just after an unlock, can fail with code 561015905.
@@ -48,12 +78,9 @@ typedef NS_ENUM(NSUInteger, LogLevel) {
     FlutterPcmSoundPlugin *instance = [[FlutterPcmSoundPlugin alloc] init];
     instance.mMethodChannel = methodChannel;
     instance.mLogLevel = verbose;
-    instance.mAudioQueue = dispatch_queue_create("flutter_pcm_sound.audio", DISPATCH_QUEUE_SERIAL);
-    instance.mSamples = [NSMutableData new];
+    instance.mAudioQueue = dispatch_queue_create("flutter_pcm_sound.audio",
+        dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
     instance.mFeedThreshold = 8000;
-    instance.mTotalFeeds = 0;
-    instance.mLastLowBufferFeed = 0;
-    instance.mLastZeroFeed = 0;
     instance.mDidSetup = false;
     instance.mAllowBackgroundAudio = false;
 
@@ -119,12 +146,11 @@ typedef NS_ENUM(NSUInteger, LogLevel) {
     if (!self.mDidSetup || self.mIsSuspended) {return;}
     self.mIsSuspended = YES;
     if ([self stopAudioUnit]) {
-        @synchronized (self.mSamples) {
-            if ([self.mSamples length] > 0) {self.mNeedsFeedOnResume = YES;}
-            [self.mSamples setLength:0];
-            self.mLastLowBufferFeed = self.mTotalFeeds;
-            self.mLastZeroFeed = self.mTotalFeeds;
-        }
+        PcmQueue *queue = &self.mPlayback->queue;
+        if (PcmQueueLength(queue) > 0) {self.mNeedsFeedOnResume = YES;}
+        PcmQueueClear(queue);
+        atomic_store(&self.mPlayback->lastLowBufferFeed, PcmQueueWritten(queue));
+        atomic_store(&self.mPlayback->lastZeroFeed, PcmQueueWritten(queue));
     }
 }
 
@@ -222,8 +248,11 @@ typedef NS_ENUM(NSUInteger, LogLevel) {
 #endif
 
             // cleanup
-            if (_mAudioUnit != nil) {
-                [self cleanup];
+            [self cleanup];
+
+            if (![self createPlayback]) {
+                result([FlutterError errorWithCode:@"OutOfMemory" message:@"could not create the sample queue" details:nil]);
+                return;
             }
 
             // create
@@ -247,7 +276,7 @@ typedef NS_ENUM(NSUInteger, LogLevel) {
             }
 
             // set stream format
-            AudioStreamBasicDescription audioFormat;
+            AudioStreamBasicDescription audioFormat = {0};
             audioFormat.mSampleRate = [sampleRate intValue];
             audioFormat.mFormatID = kAudioFormatLinearPCM;
             audioFormat.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked;
@@ -272,7 +301,7 @@ typedef NS_ENUM(NSUInteger, LogLevel) {
             // set callback
             AURenderCallbackStruct callback;
             callback.inputProc = RenderCallback;
-            callback.inputProcRefCon = (__bridge void *)(self);
+            callback.inputProcRefCon = _mPlayback;
 
             status = AudioUnitSetProperty(_mAudioUnit,
                                 kAudioUnitProperty_SetRenderCallback,
@@ -317,9 +346,14 @@ typedef NS_ENUM(NSUInteger, LogLevel) {
             NSDictionary *args = (NSDictionary*)call.arguments;
             FlutterStandardTypedData *buffer = args[@"buffer"];
 
-            @synchronized (self.mSamples) {
-                [self.mSamples appendData:buffer.data];
-                self.mTotalFeeds += 1;
+            if (buffer.data.length == 0) {
+                result(@YES);
+                return;
+            }
+
+            if (!PcmQueueWrite(&_mPlayback->queue, buffer.data.bytes, buffer.data.length)) {
+                result([FlutterError errorWithCode:@"OutOfMemory" message:@"could not queue samples" details:nil]);
+                return;
             }
 
             // start
@@ -337,8 +371,9 @@ typedef NS_ENUM(NSUInteger, LogLevel) {
             NSDictionary *args = (NSDictionary*)call.arguments;
             NSNumber *feedThreshold = args[@"feed_threshold"];
 
-            @synchronized (self.mSamples) {
-                self.mFeedThreshold = [feedThreshold intValue];
+            self.mFeedThreshold = MAX(0, [feedThreshold intValue]);
+            if (_mPlayback != NULL) {
+                atomic_store(&_mPlayback->feedThreshold, (uint64_t)self.mFeedThreshold);
             }
 
             result(@YES);
@@ -380,9 +415,57 @@ typedef NS_ENUM(NSUInteger, LogLevel) {
         _mAudioUnit = nil;
         self.mDidSetup = false;
     }
-    @synchronized (self.mSamples) {
-        [self.mSamples setLength:0];
+    if (_mEventSource != nil) {
+        dispatch_source_cancel(_mEventSource);
+        _mEventSource = nil;
     }
+    if (_mPlayback != NULL) {
+        PcmQueueDispose(&_mPlayback->queue);
+        free(_mPlayback);
+        _mPlayback = NULL;
+    }
+}
+
+- (BOOL)createPlayback
+{
+    PcmPlayback *playback = calloc(1, sizeof(PcmPlayback));
+    if (playback == NULL) {return NO;}
+    if (!PcmQueueInit(&playback->queue)) {
+        free(playback);
+        return NO;
+    }
+    playback->bytesPerFrame = self.mNumChannels * sizeof(short);
+    atomic_init(&playback->feedThreshold, (uint64_t)self.mFeedThreshold);
+
+    dispatch_source_t source = dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_OR, 0, 0, self.mAudioQueue);
+    __weak FlutterPcmSoundPlugin *weakSelf = self;
+    dispatch_source_set_event_handler(source, ^{
+        [weakSelf sendPendingEvents];
+    });
+    dispatch_resume(source);
+
+    playback->eventSource = source;
+    self.mEventSource = source;
+    self.mPlayback = playback;
+    return YES;
+}
+
+- (void)sendPendingEvents
+{
+    if (_mPlayback == NULL) {return;}
+    PcmEvents events = PendingEvents(_mPlayback);
+    if (!events.isLowBuffer && !events.isZero) {return;}
+
+    if (events.isLowBuffer) {atomic_store(&_mPlayback->lastLowBufferFeed, events.feed);}
+    if (events.isZero) {
+        atomic_store(&_mPlayback->lastZeroFeed, events.feed);
+        [self stopAudioUnit];
+    }
+
+    NSDictionary *response = @{@"remaining_frames": @(events.remainingFrames)};
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self.mMethodChannel invokeMethod:@"OnFeedSamples" arguments:response];
+    });
 }
 
 - (BOOL)stopAudioUnit
@@ -403,54 +486,18 @@ static OSStatus RenderCallback(void *inRefCon,
                                UInt32 inNumberFrames,
                                AudioBufferList *ioData)
 {
-    FlutterPcmSoundPlugin *instance = (__bridge FlutterPcmSoundPlugin *)(inRefCon);
+    PcmPlayback *playback = inRefCon;
+    AudioBuffer *buffer = &ioData->mBuffers[0];
 
-    NSUInteger totalFeeds = 0;
-    NSUInteger remainingFrames;
-    NSUInteger feedThreshold = 0;
-
-    @synchronized (instance.mSamples) {
-
-        // clear
-        memset(ioData->mBuffers[0].mData, 0, ioData->mBuffers[0].mDataByteSize);
-
-        NSUInteger bytesToCopy = MIN(ioData->mBuffers[0].mDataByteSize, [instance.mSamples length]);
-        
-        // provide samples
-        memcpy(ioData->mBuffers[0].mData, [instance.mSamples bytes], bytesToCopy);
-
-        // pop front bytes
-        NSRange range = NSMakeRange(0, bytesToCopy);
-        [instance.mSamples replaceBytesInRange:range withBytes:NULL length:0];
-
-        // grab shared data
-        remainingFrames = [instance.mSamples length] / (instance.mNumChannels * sizeof(short));
-        totalFeeds = instance.mTotalFeeds;
-        feedThreshold = (NSUInteger)instance.mFeedThreshold;
+    size_t copied = PcmQueueRead(&playback->queue, buffer->mData, buffer->mDataByteSize);
+    memset((uint8_t *)buffer->mData + copied, 0, buffer->mDataByteSize - copied);
+    if (copied == 0) {
+        *ioActionFlags |= kAudioUnitRenderAction_OutputIsSilence;
     }
 
-    // check for events
-    BOOL isLowBufferEvent = (remainingFrames <= feedThreshold) && (instance.mLastLowBufferFeed != totalFeeds);
-    BOOL isZeroCrossingEvent = (remainingFrames == 0) && (instance.mLastZeroFeed != totalFeeds);
-
-    // stop running, if needed
-    if (remainingFrames == 0) {
-        dispatch_async(instance.mAudioQueue, ^{
-            @synchronized (instance.mSamples) { // re-check
-                if ([instance.mSamples length] != 0) {return;}
-            }
-            [instance stopAudioUnit];
-        });
-    }
-
-    // send events
-    if (isLowBufferEvent || isZeroCrossingEvent) {
-        if(isLowBufferEvent) {instance.mLastLowBufferFeed = totalFeeds;}
-        if(isZeroCrossingEvent) {instance.mLastZeroFeed = totalFeeds;}
-        NSDictionary *response = @{@"remaining_frames": @(remainingFrames)};
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [instance.mMethodChannel invokeMethod:@"OnFeedSamples" arguments:response];
-        });
+    PcmEvents events = PendingEvents(playback);
+    if (events.isLowBuffer || events.isZero) {
+        dispatch_source_merge_data(playback->eventSource, 1);
     }
 
     return noErr;

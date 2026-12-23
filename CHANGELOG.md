@@ -8,6 +8,7 @@
 - **[Fix]** `feed` sends only the viewed samples when given a view into a larger
   buffer
 - **[Fix]** `start` works again after `release` or `setup` discards queued audio
+- **[Improve]** iOS & macOS: render audio without locks, to avoid crackle
 - **[Remove]** `MajorScale`, which now lives in the example app
 - **[Remove]** Android: `AndroidLegacyStreamType`, which only applied below API
   23
