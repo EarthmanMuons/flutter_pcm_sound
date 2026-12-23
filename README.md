@@ -53,10 +53,12 @@ necessitating an Isolate to ensure precise timing.
 
 Your feed callback is invoked _once_ for each of these events:
 
-- **Low-buffer event** – when the number of buffered frames falls **below** the
-  threshold set with `setFeedThreshold`, i.e `remainingFrames < threshold`.
-- **Zero event** – when the buffer is fully drained, i.e.
-  `remainingFrames == 0`.
+- **Low-buffer event**: the number of queued frames reached the threshold set
+  with `setFeedThreshold`, i.e. `remainingFrames <= threshold`.
+- **Zero event**: the queue is empty, i.e. `remainingFrames == 0`.
+
+`remainingFrames` counts frames still queued in the plugin. The device keeps a
+small buffer of its own, so the last of them may not have been heard yet.
 
 **Note:** _once_ means once per `feed()` — every time you feed new data, the
 plugin will trigger another low-buffer or zero event when necessary.
@@ -220,7 +222,9 @@ To stop audio, just stop calling `feed`.
 
 ## Is Playing?
 
-When your feed callback hits `remainingFrames=0` you know playing stopped.
+When your feed callback hits `remainingFrames=0`, the queue is empty and
+playback is about to finish. The last frames may still be in the device's own
+buffer.
 
 ## Usage
 

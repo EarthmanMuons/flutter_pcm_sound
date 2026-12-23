@@ -10,7 +10,8 @@
 // An unbounded byte queue for one producer thread and one consumer thread.
 //
 // Reading never locks, allocates, or frees, so it is safe on a real-time audio
-// thread. The producer frees chunks once the consumer has moved past them.
+// thread. Each write frees the chunks that the consumer has moved past, so the
+// last ones stay allocated until the next write or disposal.
 
 typedef struct PcmChunk {
     _Atomic(struct PcmChunk *) next;

@@ -135,7 +135,7 @@ class FlutterPcmSound {
   }
 
   /// set the threshold at which we call the
-  /// feed callback. i.e. if we have less than X
+  /// feed callback. i.e. if we have X or fewer
   /// queued frames, the feed callback will be invoked
   static Future<void> setFeedThreshold(int threshold) async {
     return await _invokeMethod('setFeedThreshold', {
@@ -144,8 +144,10 @@ class FlutterPcmSound {
   }
 
   /// Your feed callback is invoked _once_ for each of these events:
-  /// - Low-buffer event: when the number of buffered frames falls below the threshold set with `setFeedThreshold`
-  /// - Zero event: when the buffer is fully drained (`remainingFrames == 0`)
+  /// - Low-buffer event: when the number of queued frames reaches the threshold set with `setFeedThreshold`
+  /// - Zero event: when the queue is empty (`remainingFrames == 0`)
+  /// The device keeps a small buffer of its own, so the last frames may not have
+  /// been heard yet.
   /// Note: once means once per `feed()`. Every time you feed new data, it allows
   /// the plugin to trigger another low-buffer or zero event.
   static void setFeedCallback(Function(int)? callback) {
