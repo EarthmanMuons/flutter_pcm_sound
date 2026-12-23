@@ -5,7 +5,8 @@ import PackageDescription
 let package = Package(
     name: "flutter_pcm_sound",
     platforms: [
-        .iOS("13.0")
+        .iOS("13.0"),
+        .macOS("10.15"),
     ],
     products: [
         .library(name: "flutter-pcm-sound", targets: ["flutter_pcm_sound"])

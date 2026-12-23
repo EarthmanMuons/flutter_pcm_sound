@@ -1,5 +1,6 @@
 ## Unreleased
 
+- **[Feature]** support macOS again, using Swift Package Manager
 - **[Fix]** `feed` sends only the viewed samples when given a view into a larger
   buffer
 - **[Fix]** `start` works again after `release` or `setup` discards queued audio

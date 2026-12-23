@@ -26,4 +26,8 @@ flutter:
         pluginClass: FlutterPcmSoundPlugin
       ios:
         pluginClass: FlutterPcmSoundPlugin
+        sharedDarwinSource: true
+      macos:
+        pluginClass: FlutterPcmSoundPlugin
+        sharedDarwinSource: true
 

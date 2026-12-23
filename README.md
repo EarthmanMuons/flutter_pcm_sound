@@ -23,7 +23,7 @@ dependencies:
 
 ## No Dependencies
 
-FlutterPcmSound has zero dependencies besides Flutter, Android, and iOS
+FlutterPcmSound has zero dependencies besides Flutter, Android, iOS, and macOS
 themselves.
 
 ## For Real-Time Audio, _Not_ Audio Files
@@ -239,6 +239,7 @@ Enable the platforms you need.
 cd ./example
 flutter config --enable-android
 flutter config --enable-ios
+flutter config --enable-macos-desktop
 flutter create .
 flutter run
 ```
