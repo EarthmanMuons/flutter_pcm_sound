@@ -5,6 +5,7 @@ import android.media.AudioTrack;
 import android.media.AudioAttributes;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 
 import androidx.annotation.NonNull;
 
@@ -31,7 +32,10 @@ public class FlutterPcmSoundPlugin implements
     MethodChannel.MethodCallHandler
 {
     private static final String CHANNEL_NAME = "flutter_pcm_sound/methods";
-    private static final int MAX_FRAMES_PER_BUFFER = 200;
+    private static final String TAG = "FlutterPcmSound";
+
+    // Feed events are only checked between writes, so this also bounds how late they can be.
+    private static final int MAX_FRAMES_PER_WRITE = 512;
 
     private MethodChannel mMethodChannel;
     private Handler mainThreadHandler = new Handler(Looper.getMainLooper());
@@ -50,6 +54,9 @@ public class FlutterPcmSoundPlugin implements
     // Thread-safe queue for storing audio samples
     private final LinkedBlockingQueue<ByteBuffer> mSamples = new LinkedBlockingQueue<>();
 
+    // Guarded by mSamples
+    private long mQueuedBytes = 0;
+    private String mPlaybackError = null;
 
     @Override
     public void onAttachedToEngine(@NonNull FlutterPluginBinding binding) {
@@ -82,9 +89,7 @@ public class FlutterPcmSoundPlugin implements
                     int contentType = resolveAudioContentType(androidAudioContentType);
 
                     // Cleanup existing resources if any
-                    if (mAudioTrack != null) {
-                        cleanup();
-                    }
+                    cleanup();
 
                     int channelConfig = (mNumChannels == 2) ?
                         AudioFormat.CHANNEL_OUT_STEREO :
@@ -120,7 +125,11 @@ public class FlutterPcmSoundPlugin implements
                     }
 
                     // reset
-                    mSamples.clear();
+                    synchronized (mSamples) {
+                        mSamples.clear();
+                        mQueuedBytes = 0;
+                        mPlaybackError = null;
+                    }
                     mShouldCleanup = false;
 
                     // start playback thread
@@ -144,13 +153,18 @@ public class FlutterPcmSoundPlugin implements
                     byte[] buffer = call.argument("buffer");
 
                     // Split for better performance
-                    List<ByteBuffer> chunks = split(buffer, MAX_FRAMES_PER_BUFFER);
+                    List<ByteBuffer> chunks = split(buffer, MAX_FRAMES_PER_WRITE * 2 * mNumChannels);
 
                     // Push samples
                     synchronized (mSamples) {
+                        if (mPlaybackError != null) {
+                            result.error("AudioTrackError", mPlaybackError, null);
+                            return;
+                        }
                         for (ByteBuffer chunk : chunks) {
                             mSamples.add(chunk);
                         }
+                        mQueuedBytes += buffer.length;
                         mTotalFeeds += 1;
                     }
 
@@ -203,6 +217,9 @@ public class FlutterPcmSoundPlugin implements
             }
             playbackThread = null;
             mDidSetup = false;
+
+            // drop events from the playback that just ended
+            mainThreadHandler.removeCallbacksAndMessages(null);
         }
     }
 
@@ -234,7 +251,19 @@ public class FlutterPcmSoundPlugin implements
             }
 
             // write
-            mAudioTrack.write(data, data.remaining(), AudioTrack.WRITE_BLOCKING);
+            int chunkBytes = data.remaining();
+            int written = mAudioTrack.write(data, chunkBytes, AudioTrack.WRITE_BLOCKING);
+            if (written < 0) {
+                Log.e(TAG, "AudioTrack write failed: " + written);
+                synchronized (mSamples) {
+                    mSamples.clear();
+                    mQueuedBytes = 0;
+                    mPlaybackError = "AudioTrack write failed (" + written + "), call setup again";
+                }
+                // ask for samples, so that the next feed reports the error
+                mainThreadHandler.post(() -> invokeFeedCallback(0));
+                break;
+            }
 
             long remainingFrames;
             long totalFeeds;
@@ -242,11 +271,8 @@ public class FlutterPcmSoundPlugin implements
 
             // grab shared data
             synchronized (mSamples) {
-                long totalBytes = 0;
-                for (ByteBuffer sampleBuffer : mSamples) {
-                    totalBytes += sampleBuffer.remaining();
-                }
-                remainingFrames = totalBytes / (2 * mNumChannels);
+                mQueuedBytes -= chunkBytes;
+                remainingFrames = mQueuedBytes / (2 * mNumChannels);
                 totalFeeds = mTotalFeeds;
                 feedThreshold = mFeedThreshold;
             }

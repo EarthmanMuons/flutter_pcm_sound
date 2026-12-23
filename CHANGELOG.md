@@ -6,6 +6,10 @@
 - **[Remove]** `MajorScale`, which now lives in the example app
 - **[Remove]** Android: `AndroidLegacyStreamType`, which only applied below API
   23
+- **[Fix]** Android: report `AudioTrack` write failures instead of silently
+  dropping audio
+- **[Improve]** Android: write larger chunks, and track the queue size instead
+  of recounting it
 
 ## 3.4.1
 
