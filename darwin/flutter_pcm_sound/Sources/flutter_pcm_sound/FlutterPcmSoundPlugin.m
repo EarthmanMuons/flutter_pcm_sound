@@ -16,6 +16,10 @@ typedef NS_ENUM(NSUInteger, LogLevel) {
     verbose = 3,
 };
 
+// How long the audio unit plays silence before stopping, so that brief gaps
+// between feeds don't restart it.
+static const int64_t kIdleStopDelay = 500 * NSEC_PER_MSEC;
+
 // Everything the render callback uses. It runs on a real-time thread, so it
 // must not lock, allocate, or send Objective-C messages.
 typedef struct {
@@ -459,12 +463,25 @@ static PcmEvents PendingEvents(PcmPlayback *playback)
     if (events.isLowBuffer) {atomic_store(&_mPlayback->lastLowBufferFeed, events.feed);}
     if (events.isZero) {
         atomic_store(&_mPlayback->lastZeroFeed, events.feed);
-        [self stopAudioUnit];
+        [self stopIfStillIdleAfterFeed:events.feed];
     }
 
     NSDictionary *response = @{@"remaining_frames": @(events.remainingFrames)};
     dispatch_async(dispatch_get_main_queue(), ^{
         [self.mMethodChannel invokeMethod:@"OnFeedSamples" arguments:response];
+    });
+}
+
+- (void)stopIfStillIdleAfterFeed:(uint64_t)feed
+{
+    // Identifies the playback, which release or setup may replace in the meantime.
+    dispatch_source_t source = self.mEventSource;
+    __weak FlutterPcmSoundPlugin *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kIdleStopDelay), self.mAudioQueue, ^{
+        FlutterPcmSoundPlugin *strongSelf = weakSelf;
+        if (strongSelf == nil || strongSelf.mEventSource != source) {return;}
+        if (PcmQueueWritten(&strongSelf.mPlayback->queue) != feed) {return;}
+        [strongSelf stopAudioUnit];
     });
 }
 

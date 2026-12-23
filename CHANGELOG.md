@@ -9,6 +9,8 @@
   buffer
 - **[Fix]** `start` works again after `release` or `setup` discards queued audio
 - **[Improve]** iOS & macOS: render audio without locks, to avoid crackle
+- **[Improve]** iOS & macOS: wait briefly before stopping when idle, to avoid
+  gaps between feeds
 - **[Remove]** `MajorScale`, which now lives in the example app
 - **[Remove]** Android: `AndroidLegacyStreamType`, which only applied below API
   23
