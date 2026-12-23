@@ -1,3 +1,6 @@
+## 3.4.1
+* **[Fix]** iOS: run audio session and audio unit calls off the main thread, so they can't block the UI
+
 ## 3.4.0
 First release of the EarthmanMuons fork, made after the original project was
 archived. Includes the changes upstream made after 3.3.3.

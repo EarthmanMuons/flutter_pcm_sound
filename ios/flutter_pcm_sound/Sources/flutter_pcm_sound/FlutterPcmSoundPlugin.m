@@ -19,6 +19,8 @@ typedef NS_ENUM(NSUInteger, LogLevel) {
 @property(nonatomic) NSObject<FlutterPluginRegistrar> *registrar;
 @property(nonatomic) FlutterMethodChannel *mMethodChannel;
 @property(nonatomic) LogLevel mLogLevel;
+// Serializes all audio session and audio unit work, which can block.
+@property(nonatomic) dispatch_queue_t mAudioQueue;
 @property(nonatomic) AudioComponentInstance mAudioUnit;
 @property(nonatomic) NSMutableData *mSamples;
 @property(nonatomic) int mNumChannels; 
@@ -27,7 +29,7 @@ typedef NS_ENUM(NSUInteger, LogLevel) {
 @property(nonatomic) NSUInteger mLastLowBufferFeed;
 @property(nonatomic) NSUInteger mLastZeroFeed;
 @property(nonatomic) bool mDidSetup;
-@property(nonatomic) BOOL mIsAppActive;
+@property(atomic) BOOL mIsAppActive;
 @property(nonatomic) BOOL mAllowBackgroundAudio;
 @end
 
@@ -41,6 +43,7 @@ typedef NS_ENUM(NSUInteger, LogLevel) {
     FlutterPcmSoundPlugin *instance = [[FlutterPcmSoundPlugin alloc] init];
     instance.mMethodChannel = methodChannel;
     instance.mLogLevel = verbose;
+    instance.mAudioQueue = dispatch_queue_create("flutter_pcm_sound.audio", DISPATCH_QUEUE_SERIAL);
     instance.mSamples = [NSMutableData new];
     instance.mFeedThreshold = 8000;
     instance.mTotalFeeds = 0;
@@ -70,6 +73,18 @@ typedef NS_ENUM(NSUInteger, LogLevel) {
 #endif
 
 - (void)handleMethodCall:(FlutterMethodCall *)call result:(FlutterResult)result
+{
+    FlutterResult mainThreadResult = ^(id value) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            result(value);
+        });
+    };
+    dispatch_async(self.mAudioQueue, ^{
+        [self performMethodCall:call result:mainThreadResult];
+    });
+}
+
+- (void)performMethodCall:(FlutterMethodCall *)call result:(FlutterResult)result
 {
     @try
     {
@@ -222,7 +237,9 @@ typedef NS_ENUM(NSUInteger, LogLevel) {
             // This hides the temporary failure and keeps the API simple.
             if (!self.mIsAppActive && !self.mAllowBackgroundAudio) {
                 @synchronized (self.mSamples) {[self.mSamples setLength:0];}
-                [self.mMethodChannel invokeMethod:@"OnFeedSamples" arguments:@{@"remaining_frames": @(0)}];
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [self.mMethodChannel invokeMethod:@"OnFeedSamples" arguments:@{@"remaining_frames": @(0)}];
+                });
                 result(@YES);
                 return;
             }
@@ -354,7 +371,7 @@ static OSStatus RenderCallback(void *inRefCon,
 
     // stop running, if needed
     if (remainingFrames == 0) {
-        dispatch_async(dispatch_get_main_queue(), ^{
+        dispatch_async(instance.mAudioQueue, ^{
             @synchronized (instance.mSamples) { // re-check
                 if ([instance.mSamples length] != 0) {return;}
             }

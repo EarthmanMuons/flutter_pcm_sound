@@ -15,7 +15,7 @@ dependencies:
   flutter_pcm_sound:
     git:
       url: https://github.com/EarthmanMuons/flutter_pcm_sound.git
-      ref: v3.4.0
+      ref: v3.4.1
 ```
 
 ## No Dependencies
