@@ -1,0 +1,59 @@
+import 'dart:typed_data';
+
+import 'package:flutter/services.dart';
+
+import 'package:flutter_pcm_sound/flutter_pcm_sound.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  const channel = MethodChannel('flutter_pcm_sound/methods');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  late List<MethodCall> calls;
+
+  setUp(() async {
+    calls = [];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await FlutterPcmSound.setLogLevel(LogLevel.none);
+    calls.clear();
+  });
+
+  Future<void> deviceReports(int remainingFrames) =>
+      messenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(
+          MethodCall('OnFeedSamples', {'remaining_frames': remainingFrames}),
+        ),
+        (_) {},
+      );
+
+  test('feed sends samples as 16-bit bytes', () async {
+    await FlutterPcmSound.feed(PcmArrayInt16.fromList([1, -2]));
+
+    expect(calls.single.method, 'feed');
+    final buffer = (calls.single.arguments as Map)['buffer'] as Uint8List;
+    expect(Int16List.sublistView(Uint8List.fromList(buffer)), [1, -2]);
+  });
+
+  test('start asks for samples only when nothing is playing', () async {
+    final requests = <int>[];
+    FlutterPcmSound.setFeedCallback(requests.add);
+    addTearDown(() => FlutterPcmSound.setFeedCallback(null));
+
+    await deviceReports(0);
+    expect(FlutterPcmSound.start(), isTrue);
+    expect(requests, [0, 0]);
+
+    await FlutterPcmSound.feed(PcmArrayInt16.zeros(count: 8));
+    expect(FlutterPcmSound.start(), isFalse);
+
+    await deviceReports(4);
+    expect(requests, [0, 0, 4]);
+  });
+}

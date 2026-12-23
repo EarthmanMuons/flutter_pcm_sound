@@ -1,63 +1,61 @@
 import 'dart:math' as math;
 import 'dart:async';
-import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-enum LogLevel {
-  none,
-  error,
-  standard,
-  verbose,
-}
+enum LogLevel { none, error, standard, verbose }
 
 // Apple Documentation: https://developer.apple.com/documentation/avfaudio/avaudiosessioncategory
 enum IosAudioCategory {
   soloAmbient, // same as ambient, but other apps will be muted. Other apps will be muted.
   ambient, // same as soloAmbient, but other apps are not muted.
   playback, // audio will play when phone is locked, like the music app
-  playAndRecord //
+  playAndRecord, //
 }
 
 // Android Documentation: https://developer.android.com/reference/android/media/AudioAttributes
 enum AndroidAudioUsage {
-  unknown,                       // USAGE_UNKNOWN
-  media,                         // USAGE_MEDIA (default)
-  voiceCommunication,            // USAGE_VOICE_COMMUNICATION
-  voiceCommunicationSignalling,  // USAGE_VOICE_COMMUNICATION_SIGNALLING
-  alarm,                         // USAGE_ALARM
-  notification,                  // USAGE_NOTIFICATION
-  notificationRingtone,          // USAGE_NOTIFICATION_RINGTONE
-  notificationEvent,             // USAGE_NOTIFICATION_EVENT
-  assistanceAccessibility,       // USAGE_ASSISTANCE_ACCESSIBILITY
-  assistanceNavigationGuidance,  // USAGE_ASSISTANCE_NAVIGATION_GUIDANCE
-  assistanceSonification,        // USAGE_ASSISTANCE_SONIFICATION
-  game,                          // USAGE_GAME
-  assistant,                     // USAGE_ASSISTANT
+  unknown, // USAGE_UNKNOWN
+  media, // USAGE_MEDIA (default)
+  voiceCommunication, // USAGE_VOICE_COMMUNICATION
+  voiceCommunicationSignalling, // USAGE_VOICE_COMMUNICATION_SIGNALLING
+  alarm, // USAGE_ALARM
+  notification, // USAGE_NOTIFICATION
+  notificationRingtone, // USAGE_NOTIFICATION_RINGTONE
+  notificationEvent, // USAGE_NOTIFICATION_EVENT
+  assistanceAccessibility, // USAGE_ASSISTANCE_ACCESSIBILITY
+  assistanceNavigationGuidance, // USAGE_ASSISTANCE_NAVIGATION_GUIDANCE
+  assistanceSonification, // USAGE_ASSISTANCE_SONIFICATION
+  game, // USAGE_GAME
+  assistant, // USAGE_ASSISTANT
 }
 
 // Android Documentation: https://developer.android.com/reference/android/media/AudioAttributes
 enum AndroidAudioContentType {
-  unknown,      // CONTENT_TYPE_UNKNOWN
-  speech,       // CONTENT_TYPE_SPEECH
-  music,        // CONTENT_TYPE_MUSIC (default)
-  movie,        // CONTENT_TYPE_MOVIE
+  unknown, // CONTENT_TYPE_UNKNOWN
+  speech, // CONTENT_TYPE_SPEECH
+  music, // CONTENT_TYPE_MUSIC (default)
+  movie, // CONTENT_TYPE_MOVIE
   sonification, // CONTENT_TYPE_SONIFICATION
 }
 
 // Android Documentation: https://developer.android.com/reference/android/media/AudioManager
 enum AndroidLegacyStreamType {
-  voiceCall,    // STREAM_VOICE_CALL
-  system,       // STREAM_SYSTEM
-  ring,         // STREAM_RING
-  music,        // STREAM_MUSIC (default)
-  alarm,        // STREAM_ALARM
+  voiceCall, // STREAM_VOICE_CALL
+  system, // STREAM_SYSTEM
+  ring, // STREAM_RING
+  music, // STREAM_MUSIC (default)
+  alarm, // STREAM_ALARM
   notification, // STREAM_NOTIFICATION
-  dtmf,         // STREAM_DTMF
+  dtmf, // STREAM_DTMF
   accessibility, // STREAM_ACCESSIBILITY (API 26+)
 }
 
 class FlutterPcmSound {
-  static const MethodChannel _channel = const MethodChannel('flutter_pcm_sound/methods');
+  static const MethodChannel _channel = MethodChannel(
+    'flutter_pcm_sound/methods',
+  );
 
   static Function(int)? onFeedSamplesCallback;
 
@@ -76,15 +74,17 @@ class FlutterPcmSound {
   /// [androidAudioUsage] is Android only. See [AndroidAudioUsage].
   /// [androidAudioContentType] is Android only. See [AndroidAudioContentType].
   /// [androidLegacyStreamType] is Android only, used on API < 23. See [AndroidLegacyStreamType].
-  static Future<void> setup(
-      {required int sampleRate,
-      required int channelCount,
-      IosAudioCategory iosAudioCategory = IosAudioCategory.playback,
-      bool iosAllowBackgroundAudio = false,
-      AndroidAudioUsage androidAudioUsage = AndroidAudioUsage.media,
-      AndroidAudioContentType androidAudioContentType = AndroidAudioContentType.music,
-      AndroidLegacyStreamType androidLegacyStreamType = AndroidLegacyStreamType.music,
-      }) async {
+  static Future<void> setup({
+    required int sampleRate,
+    required int channelCount,
+    IosAudioCategory iosAudioCategory = IosAudioCategory.playback,
+    bool iosAllowBackgroundAudio = false,
+    AndroidAudioUsage androidAudioUsage = AndroidAudioUsage.media,
+    AndroidAudioContentType androidAudioContentType =
+        AndroidAudioContentType.music,
+    AndroidLegacyStreamType androidLegacyStreamType =
+        AndroidLegacyStreamType.music,
+  }) async {
     return await _invokeMethod('setup', {
       'sample_rate': sampleRate,
       'num_channels': channelCount,
@@ -99,14 +99,18 @@ class FlutterPcmSound {
   /// queue 16-bit samples (little endian)
   static Future<void> feed(PcmArrayInt16 buffer) async {
     if (_needsStart && buffer.count != 0) _needsStart = false;
-    return await _invokeMethod('feed', {'buffer': buffer.bytes.buffer.asUint8List()});
+    return await _invokeMethod('feed', {
+      'buffer': buffer.bytes.buffer.asUint8List(),
+    });
   }
 
   /// set the threshold at which we call the
   /// feed callback. i.e. if we have less than X
   /// queued frames, the feed callback will be invoked
   static Future<void> setFeedThreshold(int threshold) async {
-    return await _invokeMethod('setFeedThreshold', {'feed_threshold': threshold});
+    return await _invokeMethod('setFeedThreshold', {
+      'feed_threshold': threshold,
+    });
   }
 
   /// Your feed callback is invoked _once_ for each of these events:
@@ -140,36 +144,37 @@ class FlutterPcmSound {
     if (_logLevel.index >= LogLevel.standard.index) {
       String args = '';
       if (method == 'feed') {
-        Uint8List data = arguments['buffer'];
+        final Uint8List data = arguments['buffer'];
         if (data.lengthInBytes > 6) {
-          args = '(${data.lengthInBytes ~/ 2} samples) ${data.sublist(0, 6)} ...';
+          args =
+              '(${data.lengthInBytes ~/ 2} samples) ${data.sublist(0, 6)} ...';
         } else {
           args = '(${data.lengthInBytes ~/ 2} samples) $data';
         }
       } else if (arguments != null) {
         args = arguments.toString();
       }
-      print("[PCM] invoke: $method $args");
+      debugPrint("[PCM] invoke: $method $args");
     }
     return await _channel.invokeMethod(method, arguments);
   }
 
   static Future<dynamic> _methodCallHandler(MethodCall call) async {
     if (_logLevel.index >= LogLevel.standard.index) {
-      String func = '[[ ${call.method} ]]';
-      String args = call.arguments.toString();
-      print("[PCM] $func $args");
+      final String func = '[[ ${call.method} ]]';
+      final String args = call.arguments.toString();
+      debugPrint("[PCM] $func $args");
     }
     switch (call.method) {
       case 'OnFeedSamples':
-        int remainingFrames = call.arguments["remaining_frames"];
+        final int remainingFrames = call.arguments["remaining_frames"];
         _needsStart = remainingFrames == 0;
         if (onFeedSamplesCallback != null) {
           onFeedSamplesCallback!(remainingFrames);
         }
         break;
       default:
-        print('Method not implemented');
+        debugPrint('Method not implemented');
     }
   }
 }
@@ -180,7 +185,7 @@ class PcmArrayInt16 {
   PcmArrayInt16({required this.bytes});
 
   factory PcmArrayInt16.zeros({required int count}) {
-    Uint8List list = Uint8List(count * 2);
+    final Uint8List list = Uint8List(count * 2);
     return PcmArrayInt16(bytes: list.buffer.asByteData());
   }
 
@@ -189,7 +194,7 @@ class PcmArrayInt16 {
   }
 
   factory PcmArrayInt16.fromList(List<int> list) {
-    var byteData = ByteData(list.length * 2);
+    final byteData = ByteData(list.length * 2);
     for (int i = 0; i < list.length; i++) {
       byteData.setInt16(i * 2, list[i], Endian.host);
     }
@@ -198,8 +203,8 @@ class PcmArrayInt16 {
 
   int get count => bytes.lengthInBytes ~/ 2;
 
-  operator [](int idx) {
-    int vv = bytes.getInt16(idx * 2, Endian.host);
+  int operator [](int idx) {
+    final int vv = bytes.getInt16(idx * 2, Endian.host);
     return vv;
   }
 
@@ -218,21 +223,30 @@ class MajorScale {
 
   // C Major Scale (Just Intonation)
   List<double> get scale {
-    List<double> c = [261.63, 294.33, 327.03, 348.83, 392.44, 436.05, 490.55, 523.25];
+    final List<double> c = [
+      261.63,
+      294.33,
+      327.03,
+      348.83,
+      392.44,
+      436.05,
+      490.55,
+      523.25,
+    ];
     return [c[0]] + c + c.reversed.toList().sublist(0, c.length - 1);
   }
 
   // total periods needed to play the entire note
   int _periodsForNote(double freq) {
-    int nFramesPerPeriod = (sampleRate / freq).round();
-    int totalFramesForDuration = (noteDuration * sampleRate).round();
+    final int nFramesPerPeriod = (sampleRate / freq).round();
+    final int totalFramesForDuration = (noteDuration * sampleRate).round();
     return totalFramesForDuration ~/ nFramesPerPeriod;
   }
 
   // total periods needed to play the whole scale
   int get _periodsForScale {
     int total = 0;
-    for (double freq in scale) {
+    for (final double freq in scale) {
       total += _periodsForNote(freq);
     }
     return total;
@@ -251,14 +265,21 @@ class MajorScale {
   }
 
   // generate a sine wave
-  List<int> cosineWave({int periods = 1, int sampleRate = 44100, double freq = 440, double volume = 0.5}) {
+  List<int> cosineWave({
+    int periods = 1,
+    int sampleRate = 44100,
+    double freq = 440,
+    double volume = 0.5,
+  }) {
     final period = 1.0 / freq;
     final nFramesPerPeriod = (period * sampleRate).toInt();
     final totalFrames = nFramesPerPeriod * periods;
     final step = math.pi * 2 / nFramesPerPeriod;
-    List<int> data = List.filled(totalFrames, 0);
+    final List<int> data = List.filled(totalFrames, 0);
     for (int i = 0; i < totalFrames; i++) {
-      data[i] = (math.cos(step * (i % nFramesPerPeriod)) * volume * 32768).toInt() - 16384;
+      data[i] =
+          (math.cos(step * (i % nFramesPerPeriod)) * volume * 32768).toInt() -
+          16384;
     }
     return data;
   }
@@ -272,7 +293,12 @@ class MajorScale {
     List<int> frames = [];
     for (int i = 0; i < periods; i++) {
       _periodCount %= _periodsForScale;
-      frames += cosineWave(periods: 1, sampleRate: sampleRate, freq: scale[noteIdx], volume: volume);
+      frames += cosineWave(
+        periods: 1,
+        sampleRate: sampleRate,
+        freq: scale[noteIdx],
+        volume: volume,
+      );
       _periodCount++;
     }
     return frames;

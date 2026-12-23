@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_pcm_sound/flutter_pcm_sound.dart';
 
@@ -6,7 +8,7 @@ void main() {
 }
 
 class MyApp extends StatelessWidget {
-  const MyApp({Key? key}) : super(key: key);
+  const MyApp({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -16,13 +18,13 @@ class MyApp extends StatelessWidget {
 
 class PcmSoundApp extends StatefulWidget {
   @override
-  _PcmSoundAppState createState() => _PcmSoundAppState();
+  State<PcmSoundApp> createState() => _PcmSoundAppState();
 }
 
 class _PcmSoundAppState extends State<PcmSoundApp> with WidgetsBindingObserver {
   static const int sampleRate = 48000;
   bool _isPlaying = false;
-  bool _isActive = true; 
+  bool _isActive = true;
   int _remainingFrames = 0;
   MajorScale scale = MajorScale(sampleRate: sampleRate, noteDuration: 0.20);
 
@@ -34,16 +36,25 @@ class _PcmSoundAppState extends State<PcmSoundApp> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this); // register observer
 
-    FlutterPcmSound.setLogLevel(LogLevel.verbose).onError(_showError);
-    FlutterPcmSound.setup(sampleRate: sampleRate, channelCount: 1).onError(_showError);
-    FlutterPcmSound.setFeedThreshold(sampleRate ~/ 10).onError(_showError);
+    unawaited(
+      FlutterPcmSound.setLogLevel(LogLevel.verbose).onError(_showError),
+    );
+    unawaited(
+      FlutterPcmSound.setup(
+        sampleRate: sampleRate,
+        channelCount: 1,
+      ).onError(_showError),
+    );
+    unawaited(
+      FlutterPcmSound.setFeedThreshold(sampleRate ~/ 10).onError(_showError),
+    );
     FlutterPcmSound.setFeedCallback(_onFeed);
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this); // clean up
-    FlutterPcmSound.release().onError(_showError);
+    unawaited(FlutterPcmSound.release().onError(_showError));
     super.dispose();
   }
 
@@ -68,9 +79,10 @@ class _PcmSoundAppState extends State<PcmSoundApp> with WidgetsBindingObserver {
 
     // Only feed if playing AND app is active
     if (_isPlaying && _isActive) {
-      List<int> frames = scale.generate(periods: 20);
-      await FlutterPcmSound.feed(PcmArrayInt16.fromList(frames))
-          .onError(_showError);
+      final List<int> frames = scale.generate(periods: 20);
+      await FlutterPcmSound.feed(
+        PcmArrayInt16.fromList(frames),
+      ).onError(_showError);
     }
   }
 

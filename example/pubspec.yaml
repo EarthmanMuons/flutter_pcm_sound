@@ -6,7 +6,7 @@ description: flutter_pcm_sound example app.
 publish_to: 'none'
 
 environment:
-  sdk: ">=2.15.1 <4.0.0"
+  sdk: ^3.8.0
 
 dependencies:
   flutter:
@@ -16,5 +16,6 @@ dependencies:
     path: ../
 
 dev_dependencies:
+  lints: ^6.0.0
   flutter_test:
     sdk: flutter
