@@ -23,10 +23,9 @@ class PcmSoundApp extends StatefulWidget {
   State<PcmSoundApp> createState() => _PcmSoundAppState();
 }
 
-class _PcmSoundAppState extends State<PcmSoundApp> with WidgetsBindingObserver {
+class _PcmSoundAppState extends State<PcmSoundApp> {
   static const int sampleRate = 48000;
   bool _isPlaying = false;
-  bool _isActive = true;
   int _remainingFrames = 0;
   MajorScale scale = MajorScale(sampleRate: sampleRate, noteDuration: 0.20);
 
@@ -36,8 +35,6 @@ class _PcmSoundAppState extends State<PcmSoundApp> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this); // register observer
-
     unawaited(
       FlutterPcmSound.setLogLevel(LogLevel.verbose).onError(_showError),
     );
@@ -51,20 +48,13 @@ class _PcmSoundAppState extends State<PcmSoundApp> with WidgetsBindingObserver {
       FlutterPcmSound.setFeedThreshold(sampleRate ~/ 10).onError(_showError),
     );
     FlutterPcmSound.setFeedCallback(_onFeed);
+    FlutterPcmSound.setInterruptionCallback(_onInterruption);
   }
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this); // clean up
     unawaited(FlutterPcmSound.release().onError(_showError));
     super.dispose();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    setState(() {
-      _isActive = state == AppLifecycleState.resumed;
-    });
   }
 
   bool _showError(Object? err, StackTrace st) {
@@ -79,12 +69,22 @@ class _PcmSoundAppState extends State<PcmSoundApp> with WidgetsBindingObserver {
       _remainingFrames = remainingFrames;
     });
 
-    // Only feed if playing AND app is active
-    if (_isPlaying && _isActive) {
+    if (_isPlaying) {
       final List<int> frames = scale.generate(periods: 20);
       await FlutterPcmSound.feed(
         PcmArrayInt16.fromList(frames),
       ).onError(_showError);
+    }
+  }
+
+  void _onInterruption(PcmInterruption interruption) {
+    switch (interruption) {
+      case PcmInterruption.began:
+        break;
+      case PcmInterruption.ended:
+        _isPlaying = false;
+      case PcmInterruption.endedShouldResume:
+        if (_isPlaying) FlutterPcmSound.start();
     }
   }
 

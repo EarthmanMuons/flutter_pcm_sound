@@ -197,6 +197,17 @@ class FlutterPcmTimer {
 
 </details>
 
+## Interruptions
+
+On iOS, a phone call or another app can interrupt playback, as does entering the
+background unless `iosAllowBackgroundAudio` is set. The queue is discarded, and
+`feed` throws a `PlatformException` with the code `Suspended` until playback can
+continue.
+
+Use `setInterruptionCallback` to follow this. When it reports
+`PcmInterruption.endedShouldResume`, feed samples that suit the current moment,
+or call `start()`.
+
 ## One-Pedal Driving
 
 To play audio, just keep calling `feed`.

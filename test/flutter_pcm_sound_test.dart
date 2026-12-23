@@ -33,6 +33,15 @@ void main() {
         (_) {},
       );
 
+  Future<void> deviceInterrupts(String event) =>
+      messenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(
+          MethodCall('OnInterruption', {'event': event}),
+        ),
+        (_) {},
+      );
+
   test('feed sends samples as 16-bit bytes', () async {
     await FlutterPcmSound.feed(PcmArrayInt16.fromList([1, -2]));
 
@@ -82,5 +91,36 @@ void main() {
 
     await deviceReports(4);
     expect(requests, [0, 0, 4]);
+  });
+
+  test('interruptions are reported apart from requests for samples', () async {
+    final requests = <int>[];
+    final interruptions = <PcmInterruption>[];
+    FlutterPcmSound.setFeedCallback(requests.add);
+    FlutterPcmSound.setInterruptionCallback(interruptions.add);
+    addTearDown(() {
+      FlutterPcmSound.setFeedCallback(null);
+      FlutterPcmSound.setInterruptionCallback(null);
+    });
+
+    for (final event in ['began', 'ended', 'endedShouldResume']) {
+      await deviceInterrupts(event);
+    }
+
+    expect(interruptions, PcmInterruption.values);
+    expect(requests, isEmpty);
+  });
+
+  test('start asks for samples after an interruption', () async {
+    final requests = <int>[];
+    FlutterPcmSound.setFeedCallback(requests.add);
+    addTearDown(() => FlutterPcmSound.setFeedCallback(null));
+
+    await FlutterPcmSound.feed(PcmArrayInt16.zeros(count: 8));
+    await deviceInterrupts('began');
+    await deviceInterrupts('ended');
+
+    expect(FlutterPcmSound.start(), isTrue);
+    expect(requests, [0]);
   });
 }

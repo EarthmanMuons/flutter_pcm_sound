@@ -65,10 +65,12 @@ static PcmEvents PendingEvents(PcmPlayback *playback)
 @property(nonatomic) bool mDidSetup;
 // From entering the background until the app is active again. Starting any
 // earlier, such as just after an unlock, can fail with code 561015905.
-@property(atomic) BOOL mIsInBackground;
-// Set while iOS prevents playback. Feeds are rejected until it is cleared.
+@property(nonatomic) BOOL mIsInBackground;
+@property(nonatomic) BOOL mIsInterrupted;
+// Whether feeds are rejected, because of either condition above.
 @property(nonatomic) BOOL mIsSuspended;
-@property(nonatomic) BOOL mNeedsFeedOnResume;
+@property(nonatomic) BOOL mShouldResume;
+@property(nonatomic) BOOL mNeedsActivation;
 @property(nonatomic) BOOL mAllowBackgroundAudio;
 @end
 
@@ -118,18 +120,21 @@ static PcmEvents PendingEvents(PcmPlayback *playback)
 }
 
 - (void)onDidEnterBackground:(NSNotification *)note {
-    self.mIsInBackground = YES;
     dispatch_async(self.mAudioQueue, ^{
-        if (!self.mAllowBackgroundAudio) {
-            [self suspend];
-        }
+        self.mIsInBackground = YES;
+        [self updateSuspension];
     });
 }
 
 - (void)onDidBecomeActive:(NSNotification *)note {
-    self.mIsInBackground = NO;
     dispatch_async(self.mAudioQueue, ^{
-        [self resume];
+        self.mIsInBackground = NO;
+        // iOS may never report the end of an interruption, but it refuses to
+        // activate the session during one that is still in progress.
+        if (self.mDidSetup && self.mIsInterrupted && [self activateSession] == nil) {
+            self.mIsInterrupted = NO;
+        }
+        [self updateSuspension];
     });
 }
 
@@ -137,44 +142,47 @@ static PcmEvents PendingEvents(PcmPlayback *playback)
     NSUInteger type = [note.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue];
     NSUInteger options = [note.userInfo[AVAudioSessionInterruptionOptionKey] unsignedIntegerValue];
     dispatch_async(self.mAudioQueue, ^{
-        if (type == AVAudioSessionInterruptionTypeBegan) {
-            [self suspend];
-        } else if (options & AVAudioSessionInterruptionOptionShouldResume) {
-            [self resume];
+        self.mIsInterrupted = type == AVAudioSessionInterruptionTypeBegan;
+        if (!self.mIsInterrupted && !(options & AVAudioSessionInterruptionOptionShouldResume)) {
+            self.mShouldResume = NO;
         }
+        [self updateSuspension];
     });
 }
 
-// Discards the queue, since samples made for this moment would play late.
-- (void)suspend {
-    if (!self.mDidSetup || self.mIsSuspended) {return;}
-    self.mIsSuspended = YES;
-    if ([self stopAudioUnit]) {
-        PcmQueue *queue = &self.mPlayback->queue;
-        if (PcmQueueLength(queue) > 0) {self.mNeedsFeedOnResume = YES;}
-        PcmQueueClear(queue);
-        atomic_store(&self.mPlayback->lastLowBufferFeed, PcmQueueWritten(queue));
-        atomic_store(&self.mPlayback->lastZeroFeed, PcmQueueWritten(queue));
+- (void)updateSuspension {
+    if (!self.mDidSetup) {return;}
+    BOOL isSuspended = self.mIsInterrupted || (self.mIsInBackground && !self.mAllowBackgroundAudio);
+    if (isSuspended == self.mIsSuspended) {return;}
+    self.mIsSuspended = isSuspended;
+
+    if (isSuspended) {
+        self.mShouldResume = YES;
+        self.mNeedsActivation = YES;
+        // Samples queued for this moment would play late.
+        [self stopAndDiscardQueue];
+        [self sendInterruption:@"began"];
+    } else {
+        // If this fails, the next feed tries again.
+        BOOL isActive = [self activateSession] == nil;
+        [self sendInterruption:isActive && self.mShouldResume ? @"endedShouldResume" : @"ended"];
     }
 }
 
-- (void)resume {
-    if (!self.mDidSetup || !self.mIsSuspended) {return;}
-    if (self.mIsInBackground && !self.mAllowBackgroundAudio) {return;}
-
+- (NSError *)activateSession {
     NSError *error = nil;
-    if (![[AVAudioSession sharedInstance] setActive:YES error:&error]) {
-        NSLog(@"Error activating AVAudioSession: %@", error);
-        return;
+    if ([[AVAudioSession sharedInstance] setActive:YES error:&error]) {
+        self.mNeedsActivation = NO;
+        return nil;
     }
+    NSLog(@"Error activating AVAudioSession: %@", error);
+    return error;
+}
 
-    self.mIsSuspended = NO;
-    if (self.mNeedsFeedOnResume) {
-        self.mNeedsFeedOnResume = NO;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [self.mMethodChannel invokeMethod:@"OnFeedSamples" arguments:@{@"remaining_frames": @(0)}];
-        });
-    }
+- (void)sendInterruption:(NSString *)event {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self.mMethodChannel invokeMethod:@"OnInterruption" arguments:@{@"event": event}];
+    });
 }
 #endif
 
@@ -328,8 +336,10 @@ static PcmEvents PendingEvents(PcmPlayback *playback)
             }
 
             self.mDidSetup = true;
+            self.mIsInterrupted = NO;
             self.mIsSuspended = self.mIsInBackground && !self.mAllowBackgroundAudio;
-            self.mNeedsFeedOnResume = NO;
+            self.mShouldResume = YES;
+            self.mNeedsActivation = NO;
             
             result(@YES);
         }
@@ -342,10 +352,21 @@ static PcmEvents PendingEvents(PcmPlayback *playback)
             }
 
             if (self.mIsSuspended) {
-                self.mNeedsFeedOnResume = YES;
                 result([FlutterError errorWithCode:@"Suspended" message:@"playback is interrupted or in the background" details:nil]);
                 return;
             }
+
+#if TARGET_OS_IOS
+            if (self.mNeedsActivation) {
+                NSError *error = [self activateSession];
+                if (error != nil) {
+                    result([FlutterError errorWithCode:@"AVAudioSessionError"
+                                            message:@"Error activating AVAudioSession"
+                                            details:[error localizedDescription]]);
+                    return;
+                }
+            }
+#endif
 
             NSDictionary *args = (NSDictionary*)call.arguments;
             FlutterStandardTypedData *buffer = args[@"buffer"];
@@ -483,6 +504,15 @@ static PcmEvents PendingEvents(PcmPlayback *playback)
         if (PcmQueueWritten(&strongSelf.mPlayback->queue) != feed) {return;}
         [strongSelf stopAudioUnit];
     });
+}
+
+- (void)stopAndDiscardQueue
+{
+    if (![self stopAudioUnit]) {return;}
+    PcmQueue *queue = &_mPlayback->queue;
+    PcmQueueClear(queue);
+    atomic_store(&_mPlayback->lastLowBufferFeed, PcmQueueWritten(queue));
+    atomic_store(&_mPlayback->lastZeroFeed, PcmQueueWritten(queue));
 }
 
 - (BOOL)stopAudioUnit

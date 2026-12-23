@@ -2,7 +2,9 @@
 
 - **[Fix]** iOS: keep playing while the app is inactive
 - **[Improve]** iOS: when interrupted or in the background, discard queued audio
-  and reject feeds, then ask for fresh samples once playback can resume
+  and reject feeds
+- **[Feature]** iOS: `setInterruptionCallback` reports when playback is
+  interrupted and can continue
 - **[Feature]** support macOS again, using Swift Package Manager
 - **[Fix]** iOS: release audio resources when the Flutter engine is destroyed
 - **[Fix]** `feed` sends only the viewed samples when given a view into a larger

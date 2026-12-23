@@ -39,12 +39,27 @@ enum AndroidAudioContentType {
   sonification, // CONTENT_TYPE_SONIFICATION
 }
 
+/// A change in whether iOS allows playback.
+enum PcmInterruption {
+  /// Playback stopped and the queue was discarded. Feeding throws a
+  /// [PlatformException] with the code `Suspended`.
+  began,
+
+  /// Feeding works again, but playback should wait for the user to ask for it.
+  ended,
+
+  /// Feeding works again, and playback should continue without being asked.
+  endedShouldResume,
+}
+
 class FlutterPcmSound {
   static const MethodChannel _channel = MethodChannel(
     'flutter_pcm_sound/methods',
   );
 
   static Function(int)? onFeedSamplesCallback;
+
+  static void Function(PcmInterruption)? _onInterruption;
 
   static LogLevel _logLevel = LogLevel.standard;
 
@@ -58,8 +73,8 @@ class FlutterPcmSound {
 
   /// setup audio
   /// [iosAudioCategory] is iOS only.
-  /// [iosAllowBackgroundAudio] is iOS only. See [feed] for what happens in the
-  /// background when it is false.
+  /// [iosAllowBackgroundAudio] is iOS only. When false, entering the background
+  /// interrupts playback. See [setInterruptionCallback].
   /// [androidAudioUsage] is Android only. See [AndroidAudioUsage].
   /// [androidAudioContentType] is Android only. See [AndroidAudioContentType].
   static Future<void> setup({
@@ -84,11 +99,7 @@ class FlutterPcmSound {
 
   /// queue 16-bit samples (little endian)
   ///
-  /// On iOS, an interruption such as a phone call discards the queue, as does
-  /// entering the background unless `iosAllowBackgroundAudio` is set. Feeding
-  /// then throws a [PlatformException] with the code `Suspended`. Once playback
-  /// can resume, the feed callback is invoked if samples were discarded or
-  /// rejected.
+  /// Throws while playback is suspended. See [setInterruptionCallback].
   static Future<void> feed(PcmArrayInt16 buffer) async {
     if (_needsStart && buffer.count != 0) _needsStart = false;
     return await _invokeMethod('feed', {
@@ -113,6 +124,18 @@ class FlutterPcmSound {
   /// the plugin to trigger another low-buffer or zero event.
   static void setFeedCallback(Function(int)? callback) {
     onFeedSamplesCallback = callback;
+    _channel.setMethodCallHandler(_methodCallHandler);
+  }
+
+  /// Called when iOS interrupts playback, such as for a phone call or on
+  /// entering the background, and when it can continue.
+  ///
+  /// The feed callback is not invoked for either. To continue, feed samples
+  /// that suit the current moment, or call [start].
+  static void setInterruptionCallback(
+    void Function(PcmInterruption)? callback,
+  ) {
+    _onInterruption = callback;
     _channel.setMethodCallHandler(_methodCallHandler);
   }
 
@@ -166,6 +189,12 @@ class FlutterPcmSound {
         if (onFeedSamplesCallback != null) {
           onFeedSamplesCallback!(remainingFrames);
         }
+        break;
+      case 'OnInterruption':
+        _needsStart = true;
+        _onInterruption?.call(
+          PcmInterruption.values.byName(call.arguments['event']),
+        );
         break;
       default:
         debugPrint('Method not implemented');
