@@ -4,7 +4,8 @@ version '1.0'
 apply plugin: 'com.android.library'
 
 android {
-    compileSdkVersion flutter.compileSdkVersion
+    namespace = 'com.lib.flutter_pcm_sound'
+    compileSdk = flutter.compileSdkVersion
 
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -12,15 +13,6 @@ android {
     }
 
     defaultConfig {
-        minSdkVersion 19
+        minSdk = flutter.minSdkVersion
     }
-
-    gradle.projectsEvaluated {
-        tasks.withType(JavaCompile) {
-            options.compilerArgs << "-Xlint:deprecation"
-            options.compilerArgs << "-Xlint:unchecked"
-        }
-    }
-
-    namespace 'com.lib.flutter_pcm_sound'
 }
