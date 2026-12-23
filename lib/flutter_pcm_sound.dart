@@ -58,6 +58,8 @@ class FlutterPcmSound {
 
   /// setup audio
   /// [iosAudioCategory] is iOS only.
+  /// [iosAllowBackgroundAudio] is iOS only. See [feed] for what happens in the
+  /// background when it is false.
   /// [androidAudioUsage] is Android only. See [AndroidAudioUsage].
   /// [androidAudioContentType] is Android only. See [AndroidAudioContentType].
   static Future<void> setup({
@@ -81,6 +83,12 @@ class FlutterPcmSound {
   }
 
   /// queue 16-bit samples (little endian)
+  ///
+  /// On iOS, an interruption such as a phone call discards the queue, as does
+  /// entering the background unless `iosAllowBackgroundAudio` is set. Feeding
+  /// then throws a [PlatformException] with the code `Suspended`. Once playback
+  /// can resume, the feed callback is invoked if samples were discarded or
+  /// rejected.
   static Future<void> feed(PcmArrayInt16 buffer) async {
     if (_needsStart && buffer.count != 0) _needsStart = false;
     return await _invokeMethod('feed', {

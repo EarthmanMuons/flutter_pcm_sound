@@ -1,5 +1,8 @@
 ## Unreleased
 
+- **[Fix]** iOS: keep playing while the app is inactive
+- **[Improve]** iOS: when interrupted or in the background, discard queued audio
+  and reject feeds, then ask for fresh samples once playback can resume
 - **[Feature]** support macOS again, using Swift Package Manager
 - **[Fix]** `feed` sends only the viewed samples when given a view into a larger
   buffer

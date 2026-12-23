@@ -29,7 +29,12 @@ typedef NS_ENUM(NSUInteger, LogLevel) {
 @property(nonatomic) NSUInteger mLastLowBufferFeed;
 @property(nonatomic) NSUInteger mLastZeroFeed;
 @property(nonatomic) bool mDidSetup;
-@property(atomic) BOOL mIsAppActive;
+// From entering the background until the app is active again. Starting any
+// earlier, such as just after an unlock, can fail with code 561015905.
+@property(atomic) BOOL mIsInBackground;
+// Set while iOS prevents playback. Feeds are rejected until it is cleared.
+@property(nonatomic) BOOL mIsSuspended;
+@property(nonatomic) BOOL mNeedsFeedOnResume;
 @property(nonatomic) BOOL mAllowBackgroundAudio;
 @end
 
@@ -50,25 +55,78 @@ typedef NS_ENUM(NSUInteger, LogLevel) {
     instance.mLastLowBufferFeed = 0;
     instance.mLastZeroFeed = 0;
     instance.mDidSetup = false;
-    instance.mIsAppActive = true;
     instance.mAllowBackgroundAudio = false;
 
 #if TARGET_OS_IOS
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
-    [nc addObserver:instance selector:@selector(onWillResignActive:) name:UIApplicationWillResignActiveNotification object:nil];
     [nc addObserver:instance selector:@selector(onDidBecomeActive:) name:UIApplicationDidBecomeActiveNotification object:nil];
+    [nc addObserver:instance selector:@selector(onDidEnterBackground:) name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [nc addObserver:instance selector:@selector(onInterruption:) name:AVAudioSessionInterruptionNotification object:[AVAudioSession sharedInstance]];
 #endif
 
     [registrar addMethodCallDelegate:instance channel:methodChannel];
 }
 
 #if TARGET_OS_IOS
-- (void)onWillResignActive:(NSNotification *)note {
-  self.mIsAppActive = NO;
+- (void)onDidEnterBackground:(NSNotification *)note {
+    self.mIsInBackground = YES;
+    dispatch_async(self.mAudioQueue, ^{
+        if (!self.mAllowBackgroundAudio) {
+            [self suspend];
+        }
+    });
 }
 
 - (void)onDidBecomeActive:(NSNotification *)note {
-  self.mIsAppActive = YES;
+    self.mIsInBackground = NO;
+    dispatch_async(self.mAudioQueue, ^{
+        [self resume];
+    });
+}
+
+- (void)onInterruption:(NSNotification *)note {
+    NSUInteger type = [note.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue];
+    NSUInteger options = [note.userInfo[AVAudioSessionInterruptionOptionKey] unsignedIntegerValue];
+    dispatch_async(self.mAudioQueue, ^{
+        if (type == AVAudioSessionInterruptionTypeBegan) {
+            [self suspend];
+        } else if (options & AVAudioSessionInterruptionOptionShouldResume) {
+            [self resume];
+        }
+    });
+}
+
+// Discards the queue, since samples made for this moment would play late.
+- (void)suspend {
+    if (!self.mDidSetup || self.mIsSuspended) {return;}
+    self.mIsSuspended = YES;
+    if ([self stopAudioUnit]) {
+        @synchronized (self.mSamples) {
+            if ([self.mSamples length] > 0) {self.mNeedsFeedOnResume = YES;}
+            [self.mSamples setLength:0];
+            self.mLastLowBufferFeed = self.mTotalFeeds;
+            self.mLastZeroFeed = self.mTotalFeeds;
+        }
+    }
+}
+
+- (void)resume {
+    if (!self.mDidSetup || !self.mIsSuspended) {return;}
+    if (self.mIsInBackground && !self.mAllowBackgroundAudio) {return;}
+
+    NSError *error = nil;
+    if (![[AVAudioSession sharedInstance] setActive:YES error:&error]) {
+        NSLog(@"Error activating AVAudioSession: %@", error);
+        return;
+    }
+
+    self.mIsSuspended = NO;
+    if (self.mNeedsFeedOnResume) {
+        self.mNeedsFeedOnResume = NO;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self.mMethodChannel invokeMethod:@"OnFeedSamples" arguments:@{@"remaining_frames": @(0)}];
+        });
+    }
 }
 #endif
 
@@ -219,6 +277,8 @@ typedef NS_ENUM(NSUInteger, LogLevel) {
             }
 
             self.mDidSetup = true;
+            self.mIsSuspended = self.mIsInBackground && !self.mAllowBackgroundAudio;
+            self.mNeedsFeedOnResume = NO;
             
             result(@YES);
         }
@@ -230,17 +290,9 @@ typedef NS_ENUM(NSUInteger, LogLevel) {
                 return;
             }
 
-            // If background audio is not allowed, feeding immediately after a lock→unlock
-            // can cause AudioOutputUnitStart to fail with code 561015905 because the app is not
-            // fully active yet. Rather than surfacing this transient error, we report success
-            // and tell Dart the frames were consumed, prompting it to continue feeding.
-            // This hides the temporary failure and keeps the API simple.
-            if (!self.mIsAppActive && !self.mAllowBackgroundAudio) {
-                @synchronized (self.mSamples) {[self.mSamples setLength:0];}
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    [self.mMethodChannel invokeMethod:@"OnFeedSamples" arguments:@{@"remaining_frames": @(0)}];
-                });
-                result(@YES);
+            if (self.mIsSuspended) {
+                self.mNeedsFeedOnResume = YES;
+                result([FlutterError errorWithCode:@"Suspended" message:@"playback is interrupted or in the background" details:nil]);
                 return;
             }
 
@@ -305,30 +357,14 @@ typedef NS_ENUM(NSUInteger, LogLevel) {
     }
 }
 
-- (void)stopAudioUnit
+- (BOOL)stopAudioUnit
 {
-    if (_mAudioUnit != nil) {
-        UInt32 isRunning = 0;
-        UInt32 size = sizeof(isRunning);
-        OSStatus status = AudioUnitGetProperty(_mAudioUnit,
-                                            kAudioOutputUnitProperty_IsRunning,
-                                            kAudioUnitScope_Global,
-                                            0,
-                                            &isRunning,
-                                            &size);
-        if (status != noErr) {
-            NSLog(@"AudioUnitGetProperty IsRunning failed. OSStatus: %@", @(status));
-            return;
-        }
-        if (isRunning) {
-            status = AudioOutputUnitStop(_mAudioUnit);
-            if (status != noErr) {
-                NSLog(@"AudioOutputUnitStop failed. OSStatus: %@", @(status));
-            } else {
-                NSLog(@"AudioUnit stopped because no more samples");
-            }
-        }
+    if (_mAudioUnit == nil) {return YES;}
+    OSStatus status = AudioOutputUnitStop(_mAudioUnit);
+    if (status != noErr) {
+        NSLog(@"AudioOutputUnitStop failed. OSStatus: %@", @(status));
     }
+    return status == noErr;
 }
 
 
