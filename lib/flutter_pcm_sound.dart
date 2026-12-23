@@ -67,6 +67,8 @@ class FlutterPcmSound {
 
   static int _feedCount = 0;
 
+  static int _channelCount = 1;
+
   /// set log level
   static Future<void> setLogLevel(LogLevel level) async {
     _logLevel = level;
@@ -74,6 +76,7 @@ class FlutterPcmSound {
   }
 
   /// setup audio
+  /// [sampleRate] is from 4000 to 192000 Hz, and [channelCount] is 1 or 2.
   /// [iosAudioCategory] is iOS only.
   /// [iosAllowBackgroundAudio] is iOS only. When false, entering the background
   /// interrupts playback. See [setInterruptionCallback].
@@ -88,6 +91,9 @@ class FlutterPcmSound {
     AndroidAudioContentType androidAudioContentType =
         AndroidAudioContentType.music,
   }) async {
+    RangeError.checkValueInInterval(sampleRate, 4000, 192000, 'sampleRate');
+    RangeError.checkValueInInterval(channelCount, 1, 2, 'channelCount');
+    _channelCount = channelCount;
     _needsStart = true; // setup discards anything still queued
     return await _invokeMethod('setup', {
       'sample_rate': sampleRate,
@@ -104,7 +110,16 @@ class FlutterPcmSound {
   /// Throws while playback is suspended. See [setInterruptionCallback].
   ///
   /// Samples from a failed feed are never played.
+  ///
+  /// [buffer] must hold whole frames, with one sample for each channel.
   static Future<void> feed(PcmArrayInt16 buffer) async {
+    if (buffer.bytes.lengthInBytes % (2 * _channelCount) != 0) {
+      throw ArgumentError.value(
+        buffer.bytes.lengthInBytes,
+        'buffer',
+        'must hold whole frames of $_channelCount 16-bit samples',
+      );
+    }
     if (_needsStart && buffer.count != 0) _needsStart = false;
     final feed = ++_feedCount;
     try {

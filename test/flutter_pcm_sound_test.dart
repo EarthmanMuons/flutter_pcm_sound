@@ -125,6 +125,34 @@ void main() {
     expect(requests, [0]);
   });
 
+  test('setup rejects unsupported formats', () async {
+    for (final (sampleRate, channelCount) in [(44100, 0), (44100, 3), (0, 1)]) {
+      await expectLater(
+        FlutterPcmSound.setup(
+          sampleRate: sampleRate,
+          channelCount: channelCount,
+        ),
+        throwsRangeError,
+      );
+    }
+    expect(calls, isEmpty);
+  });
+
+  test('feed rejects incomplete frames', () async {
+    await FlutterPcmSound.setup(sampleRate: 44100, channelCount: 2);
+    addTearDown(
+      () => FlutterPcmSound.setup(sampleRate: 44100, channelCount: 1),
+    );
+    calls.clear();
+
+    await expectLater(
+      FlutterPcmSound.feed(PcmArrayInt16.zeros(count: 3)),
+      throwsArgumentError,
+    );
+    await FlutterPcmSound.feed(PcmArrayInt16.zeros(count: 4));
+    expect(calls, hasLength(1));
+  });
+
   group('after a failed feed', () {
     late List<Completer<bool>> replies;
     late List<int> requests;
