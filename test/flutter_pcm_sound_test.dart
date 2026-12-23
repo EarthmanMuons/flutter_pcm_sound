@@ -125,6 +125,19 @@ void main() {
     expect(requests, [0]);
   });
 
+  test('start does nothing if a feed resumed playback already', () async {
+    final requests = <int>[];
+    FlutterPcmSound.setFeedCallback(requests.add);
+    addTearDown(() => FlutterPcmSound.setFeedCallback(null));
+
+    await deviceInterrupts('began');
+    await FlutterPcmSound.feed(PcmArrayInt16.zeros(count: 8));
+    await deviceInterrupts('ended');
+
+    expect(FlutterPcmSound.start(), isFalse);
+    expect(requests, isEmpty);
+  });
+
   test('setup rejects unsupported formats', () async {
     for (final (sampleRate, channelCount) in [(44100, 0), (44100, 3), (0, 1)]) {
       await expectLater(

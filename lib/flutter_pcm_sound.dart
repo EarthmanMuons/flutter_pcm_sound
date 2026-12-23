@@ -219,10 +219,11 @@ class FlutterPcmSound {
         }
         break;
       case 'OnInterruption':
-        _needsStart = true;
-        _onInterruption?.call(
-          PcmInterruption.values.byName(call.arguments['event']),
+        final interruption = PcmInterruption.values.byName(
+          call.arguments['event'],
         );
+        if (interruption == PcmInterruption.began) _needsStart = true;
+        _onInterruption?.call(interruption);
         break;
       default:
         debugPrint('Method not implemented');

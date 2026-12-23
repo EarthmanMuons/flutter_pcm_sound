@@ -67,6 +67,9 @@ static PcmEvents PendingEvents(PcmPlayback *playback)
 // earlier, such as just after an unlock, can fail with code 561015905.
 @property(nonatomic) BOOL mIsInBackground;
 @property(nonatomic) BOOL mIsInterrupted;
+// Whether feeds may check if the interruption is over, since iOS refused to
+// activate the session in the foreground and may never report the end.
+@property(nonatomic) BOOL mMayRetryActivation;
 // Whether feeds are rejected, because of either condition above.
 @property(nonatomic) BOOL mIsSuspended;
 @property(nonatomic) BOOL mShouldResume;
@@ -129,13 +132,22 @@ static PcmEvents PendingEvents(PcmPlayback *playback)
 - (void)onDidBecomeActive:(NSNotification *)note {
     dispatch_async(self.mAudioQueue, ^{
         self.mIsInBackground = NO;
-        // iOS may never report the end of an interruption, but it refuses to
-        // activate the session during one that is still in progress.
-        if (self.mDidSetup && self.mIsInterrupted && [self activateSession] == nil) {
-            self.mIsInterrupted = NO;
+        if (self.mDidSetup && self.mIsInterrupted) {
+            self.mMayRetryActivation = ![self endInterruptionIfPossible];
         }
         [self updateSuspension];
     });
+}
+
+// iOS may never report the end of an interruption, but it refuses to activate
+// the session during one that is still in progress.
+- (BOOL)endInterruptionIfPossible {
+    if ([self activateSession] != nil) {return NO;}
+    self.mIsInterrupted = NO;
+    self.mMayRetryActivation = NO;
+    // Only iOS can recommend resuming, and it has not.
+    self.mShouldResume = NO;
+    return YES;
 }
 
 - (void)onInterruption:(NSNotification *)note {
@@ -143,6 +155,7 @@ static PcmEvents PendingEvents(PcmPlayback *playback)
     NSUInteger options = [note.userInfo[AVAudioSessionInterruptionOptionKey] unsignedIntegerValue];
     dispatch_async(self.mAudioQueue, ^{
         self.mIsInterrupted = type == AVAudioSessionInterruptionTypeBegan;
+        self.mMayRetryActivation = NO;
         if (!self.mIsInterrupted && !(options & AVAudioSessionInterruptionOptionShouldResume)) {
             self.mShouldResume = NO;
         }
@@ -164,7 +177,7 @@ static PcmEvents PendingEvents(PcmPlayback *playback)
         [self sendInterruption:@"began"];
     } else {
         // If this fails, the next feed tries again.
-        BOOL isActive = [self activateSession] == nil;
+        BOOL isActive = !self.mNeedsActivation || [self activateSession] == nil;
         [self sendInterruption:isActive && self.mShouldResume ? @"endedShouldResume" : @"ended"];
     }
 }
@@ -337,6 +350,7 @@ static PcmEvents PendingEvents(PcmPlayback *playback)
 
             self.mDidSetup = true;
             self.mIsInterrupted = NO;
+            self.mMayRetryActivation = NO;
             self.mIsSuspended = self.mIsInBackground && !self.mAllowBackgroundAudio;
             self.mShouldResume = YES;
             self.mNeedsActivation = NO;
@@ -350,6 +364,12 @@ static PcmEvents PendingEvents(PcmPlayback *playback)
                 result([FlutterError errorWithCode:@"Setup" message:@"must call setup first" details:nil]);
                 return;
             }
+
+#if TARGET_OS_IOS
+            if (self.mMayRetryActivation && !self.mIsInBackground && [self endInterruptionIfPossible]) {
+                [self updateSuspension];
+            }
+#endif
 
             if (self.mIsSuspended) {
                 result([FlutterError errorWithCode:@"Suspended" message:@"playback is interrupted or in the background" details:nil]);
