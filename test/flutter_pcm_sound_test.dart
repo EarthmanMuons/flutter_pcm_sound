@@ -166,6 +166,11 @@ void main() {
     expect(calls, hasLength(1));
   });
 
+  test('feed ignores an empty buffer', () async {
+    await FlutterPcmSound.feed(PcmArrayInt16.empty());
+    expect(calls, isEmpty);
+  });
+
   group('after a failed feed', () {
     late List<Completer<bool>> replies;
     late List<int> requests;
@@ -186,6 +191,17 @@ void main() {
 
     test('start asks for samples', () async {
       final failing = expectLater(feed(), throwsA(isA<PlatformException>()));
+      await pumpEventQueue();
+      replies.single.completeError(suspended);
+      await failing;
+
+      expect(FlutterPcmSound.start(), isTrue);
+      expect(requests, [0]);
+    });
+
+    test('start asks for samples despite a newer empty feed', () async {
+      final failing = expectLater(feed(), throwsA(isA<PlatformException>()));
+      await FlutterPcmSound.feed(PcmArrayInt16.empty());
       await pumpEventQueue();
       replies.single.completeError(suspended);
       await failing;

@@ -109,7 +109,8 @@ class FlutterPcmSound {
   ///
   /// Throws while playback is suspended. See [setInterruptionCallback].
   ///
-  /// Samples from a failed feed are never played.
+  /// Samples from a failed feed are never played. Unless playback was only
+  /// suspended, it may need another [setup] before feeds work again.
   ///
   /// [buffer] must hold whole frames, with one sample for each channel.
   static Future<void> feed(PcmArrayInt16 buffer) async {
@@ -120,7 +121,8 @@ class FlutterPcmSound {
         'must hold whole frames of $_channelCount 16-bit samples',
       );
     }
-    if (_needsStart && buffer.count != 0) _needsStart = false;
+    if (buffer.count == 0) return;
+    _needsStart = false;
     final feed = ++_feedCount;
     try {
       await _invokeMethod('feed', {

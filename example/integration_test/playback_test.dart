@@ -101,6 +101,18 @@ void main() {
     expect(events, [0]);
   });
 
+  test('an idle stop spares samples fed just before it', () async {
+    await open(threshold: 0);
+    await feed(441);
+    await wait(350);
+    expect(events, [0]);
+
+    events.clear();
+    await feed(sampleRate);
+    await wait(1400);
+    expect(events, [0]);
+  });
+
   test('raising the threshold reports a queue already below it', () async {
     await open(threshold: 0);
     await feed(22050);

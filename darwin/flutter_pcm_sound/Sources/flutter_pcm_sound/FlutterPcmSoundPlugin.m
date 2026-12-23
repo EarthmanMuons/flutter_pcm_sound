@@ -234,6 +234,9 @@ static PcmEvents PendingEvents(PcmPlayback *playback)
             self.mAllowBackgroundAudio = [args[@"ios_allow_background_audio"] boolValue];
 #endif
 
+            // First, so that a failed setup leaves nothing in the old format.
+            [self cleanup];
+
             self.mNumChannels = [numChannels intValue];
 
 #if TARGET_OS_IOS
@@ -271,9 +274,6 @@ static PcmEvents PendingEvents(PcmPlayback *playback)
                 return;
             }
 #endif
-
-            // cleanup
-            [self cleanup];
 
             if (![self createPlayback]) {
                 result([FlutterError errorWithCode:@"OutOfMemory" message:@"could not create the sample queue" details:nil]);
@@ -457,7 +457,14 @@ static PcmEvents PendingEvents(PcmPlayback *playback)
                              &noCallback,
                              sizeof(noCallback));
 
-        AudioComponentInstanceDispose(_mAudioUnit);
+        OSStatus status = AudioComponentInstanceDispose(_mAudioUnit);
+        if (status != noErr) {
+            NSLog(@"AudioComponentInstanceDispose failed. OSStatus: %@", @(status));
+            // Leaked along with its event source, since a render may still be
+            // using them.
+            if (_mEventSource != nil) {(void)CFBridgingRetain(_mEventSource);}
+            _mPlayback = NULL;
+        }
         _mAudioUnit = nil;
         self.mDidSetup = false;
     }
@@ -529,7 +536,12 @@ static PcmEvents PendingEvents(PcmPlayback *playback)
 
 - (void)stopAndDiscardQueue
 {
-    if (![self stopAudioUnit]) {return;}
+    if (![self stopAudioUnit]) {
+        // The queue may still be in use, so only disposing of the audio unit
+        // ensures that it is never heard. Playback then needs another setup.
+        [self cleanup];
+        return;
+    }
     PcmQueue *queue = &_mPlayback->queue;
     PcmQueueClear(queue);
     atomic_store(&_mPlayback->lastLowBufferFeed, PcmQueueWritten(queue));
