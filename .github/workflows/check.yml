@@ -44,3 +44,39 @@ jobs:
 
       - name: Run native tests
         run: test/native/run.sh
+
+  build:
+    name: build (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: android
+            runner: ubuntu-latest
+            command: flutter build apk --debug
+          - platform: ios
+            runner: macos-latest
+            command: flutter build ios --debug --simulator
+          - platform: macos
+            runner: macos-latest
+            command: flutter build macos --debug
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Create the platform project
+        working-directory: example
+        run: flutter create --platforms=${{ matrix.platform }} .
+
+      - name: Build the example app
+        working-directory: example
+        run: ${{ matrix.command }}

@@ -258,3 +258,9 @@ flutter config --enable-macos-desktop
 flutter create .
 flutter run
 ```
+
+To run the playback tests, which play silence through a real device:
+
+```
+flutter test integration_test -d <device>
+```

@@ -3,6 +3,7 @@
 .dart_tool/
 pubspec.lock
 example/*
+!example/integration_test/
 !example/lib/
 !example/lib/main.dart
 !example/pubspec.yaml
