@@ -18,6 +18,8 @@
   23
 - **[Fix]** Android: report `AudioTrack` write failures instead of silently
   dropping audio
+- **[Fix]** Android: finish partial `AudioTrack` writes instead of dropping the
+  rest
 - **[Improve]** Android: write larger chunks, and track the queue size instead
   of recounting it
 

@@ -36,6 +36,7 @@ public class FlutterPcmSoundPlugin implements
 
     // Feed events are only checked between writes, so this also bounds how late they can be.
     private static final int MAX_FRAMES_PER_WRITE = 512;
+    private static final long STALLED_WRITE_DELAY_MS = 5;
 
     private MethodChannel mMethodChannel;
     private Handler mainThreadHandler = new Handler(Looper.getMainLooper());
@@ -210,12 +211,17 @@ public class FlutterPcmSoundPlugin implements
         if (playbackThread != null) {
             mShouldCleanup = true;
             playbackThread.interrupt();
+            // Ends a blocking write early, so that the join below is short.
+            mAudioTrack.pause();
+            mAudioTrack.flush();
             try {
                 playbackThread.join();
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
             playbackThread = null;
+            mAudioTrack.release();
+            mAudioTrack = null;
             mDidSetup = false;
 
             // drop events from the playback that just ended
@@ -238,27 +244,32 @@ public class FlutterPcmSoundPlugin implements
     private void playbackThreadLoop() {
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO);
 
+        PcmWriter writer = new PcmWriter(
+            data -> mAudioTrack.write(data, data.remaining(), AudioTrack.WRITE_BLOCKING),
+            () -> mShouldCleanup,
+            STALLED_WRITE_DELAY_MS);
+
         mAudioTrack.play();
 
         while (!mShouldCleanup) {
-            ByteBuffer data = null;
+            int chunkBytes;
+            int status;
             try {
                 // blocks indefinitely until new data
-                data = mSamples.take();
+                ByteBuffer data = mSamples.take();
+                chunkBytes = data.remaining();
+                status = writer.write(data);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 continue;
             }
 
-            // write
-            int chunkBytes = data.remaining();
-            int written = mAudioTrack.write(data, chunkBytes, AudioTrack.WRITE_BLOCKING);
-            if (written < 0) {
-                Log.e(TAG, "AudioTrack write failed: " + written);
+            if (status < 0) {
+                Log.e(TAG, "AudioTrack write failed: " + status);
                 synchronized (mSamples) {
                     mSamples.clear();
                     mQueuedBytes = 0;
-                    mPlaybackError = "AudioTrack write failed (" + written + "), call setup again";
+                    mPlaybackError = "AudioTrack write failed (" + status + "), call setup again";
                 }
                 // ask for samples, so that the next feed reports the error
                 mainThreadHandler.post(() -> invokeFeedCallback(0));
@@ -288,11 +299,6 @@ public class FlutterPcmSoundPlugin implements
                 mainThreadHandler.post(() -> invokeFeedCallback(remainingFrames));
             }
         }
-
-        mAudioTrack.stop();
-        mAudioTrack.flush();
-        mAudioTrack.release();
-        mAudioTrack = null;
     }
 
 
