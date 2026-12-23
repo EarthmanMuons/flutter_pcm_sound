@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_pcm_sound/flutter_pcm_sound.dart';
 
+import 'major_scale.dart';
+
 void main() {
   runApp(MyApp());
 }

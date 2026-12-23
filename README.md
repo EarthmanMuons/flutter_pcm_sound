@@ -214,7 +214,7 @@ When your feed callback hits `remainingFrames=0` you know playing stopped.
 ## Usage
 
 ```dart
-// for testing purposes, a C-Major scale
+// for testing purposes, a C-Major scale (see example/lib/major_scale.dart)
 MajorScale scale = MajorScale(sampleRate: 44100, noteDuration: 0.25);
 
 // invoked whenever we need to feed more samples to the platform

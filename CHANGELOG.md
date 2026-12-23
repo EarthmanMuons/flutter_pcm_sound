@@ -3,6 +3,7 @@
 - **[Fix]** `feed` sends only the viewed samples when given a view into a larger
   buffer
 - **[Fix]** `start` works again after `release` or `setup` discards queued audio
+- **[Remove]** `MajorScale`, which now lives in the example app
 
 ## 3.4.1
 
