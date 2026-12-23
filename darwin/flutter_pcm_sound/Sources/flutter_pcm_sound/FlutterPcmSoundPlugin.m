@@ -65,9 +65,27 @@ typedef NS_ENUM(NSUInteger, LogLevel) {
 #endif
 
     [registrar addMethodCallDelegate:instance channel:methodChannel];
+
+#if TARGET_OS_IOS
+    // Required to receive detachFromEngineForRegistrar.
+    [registrar publish:instance];
+#endif
+}
+
+- (void)dealloc
+{
+    [self cleanup];
 }
 
 #if TARGET_OS_IOS
+- (void)detachFromEngineForRegistrar:(NSObject<FlutterPluginRegistrar> *)registrar {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    self.mMethodChannel = nil;
+    dispatch_async(self.mAudioQueue, ^{
+        [self cleanup];
+    });
+}
+
 - (void)onDidEnterBackground:(NSNotification *)note {
     self.mIsInBackground = YES;
     dispatch_async(self.mAudioQueue, ^{
@@ -348,6 +366,16 @@ typedef NS_ENUM(NSUInteger, LogLevel) {
     if (_mAudioUnit != nil) {
         AudioOutputUnitStop(_mAudioUnit);
         AudioUnitUninitialize(_mAudioUnit);
+
+        // A late render must not reach a deallocated plugin.
+        AURenderCallbackStruct noCallback = {0};
+        AudioUnitSetProperty(_mAudioUnit,
+                             kAudioUnitProperty_SetRenderCallback,
+                             kAudioUnitScope_Global,
+                             kOutputBus,
+                             &noCallback,
+                             sizeof(noCallback));
+
         AudioComponentInstanceDispose(_mAudioUnit);
         _mAudioUnit = nil;
         self.mDidSetup = false;

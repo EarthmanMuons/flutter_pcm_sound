@@ -4,6 +4,7 @@
 - **[Improve]** iOS: when interrupted or in the background, discard queued audio
   and reject feeds, then ask for fresh samples once playback can resume
 - **[Feature]** support macOS again, using Swift Package Manager
+- **[Fix]** iOS: release audio resources when the Flutter engine is destroyed
 - **[Fix]** `feed` sends only the viewed samples when given a view into a larger
   buffer
 - **[Fix]** `start` works again after `release` or `setup` discards queued audio
