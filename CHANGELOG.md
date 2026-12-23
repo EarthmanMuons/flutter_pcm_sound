@@ -9,6 +9,8 @@
 - **[Fix]** iOS: release audio resources when the Flutter engine is destroyed
 - **[Fix]** `feed` sends only the viewed samples when given a view into a larger
   buffer
+- **[Fix]** a failed `feed` never plays later, and no longer stops `start` from
+  working
 - **[Fix]** `start` works again after `release` or `setup` discards queued audio
 - **[Improve]** iOS & macOS: render audio without locks, to avoid crackle
 - **[Improve]** iOS & macOS: wait briefly before stopping when idle, to avoid

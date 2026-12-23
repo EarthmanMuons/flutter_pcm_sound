@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
@@ -122,5 +123,46 @@ void main() {
 
     expect(FlutterPcmSound.start(), isTrue);
     expect(requests, [0]);
+  });
+
+  group('after a failed feed', () {
+    late List<Completer<bool>> replies;
+    late List<int> requests;
+
+    setUp(() {
+      replies = [];
+      messenger.setMockMethodCallHandler(channel, (call) {
+        replies.add(Completer<bool>());
+        return replies.last.future;
+      });
+      requests = [];
+      FlutterPcmSound.setFeedCallback(requests.add);
+      addTearDown(() => FlutterPcmSound.setFeedCallback(null));
+    });
+
+    Future<void> feed() => FlutterPcmSound.feed(PcmArrayInt16.zeros(count: 8));
+    final suspended = PlatformException(code: 'Suspended');
+
+    test('start asks for samples', () async {
+      final failing = expectLater(feed(), throwsA(isA<PlatformException>()));
+      await pumpEventQueue();
+      replies.single.completeError(suspended);
+      await failing;
+
+      expect(FlutterPcmSound.start(), isTrue);
+      expect(requests, [0]);
+    });
+
+    test('start does nothing if a newer feed is playing', () async {
+      final failing = expectLater(feed(), throwsA(isA<PlatformException>()));
+      final playing = feed();
+      await pumpEventQueue();
+      replies.first.completeError(suspended);
+      replies.last.complete(true);
+      await Future.wait([failing, playing]);
+
+      expect(FlutterPcmSound.start(), isFalse);
+      expect(requests, isEmpty);
+    });
   });
 }

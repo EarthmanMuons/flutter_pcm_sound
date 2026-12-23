@@ -65,6 +65,8 @@ class FlutterPcmSound {
 
   static bool _needsStart = true;
 
+  static int _feedCount = 0;
+
   /// set log level
   static Future<void> setLogLevel(LogLevel level) async {
     _logLevel = level;
@@ -100,12 +102,21 @@ class FlutterPcmSound {
   /// queue 16-bit samples (little endian)
   ///
   /// Throws while playback is suspended. See [setInterruptionCallback].
+  ///
+  /// Samples from a failed feed are never played.
   static Future<void> feed(PcmArrayInt16 buffer) async {
     if (_needsStart && buffer.count != 0) _needsStart = false;
-    return await _invokeMethod('feed', {
-      // The bytes may be a view into a larger buffer, so send only that part.
-      'buffer': Uint8List.sublistView(buffer.bytes),
-    });
+    final feed = ++_feedCount;
+    try {
+      await _invokeMethod('feed', {
+        // The bytes may be a view into a larger buffer, so send only that part.
+        'buffer': Uint8List.sublistView(buffer.bytes),
+      });
+    } on PlatformException {
+      // A newer feed may have been accepted since.
+      if (feed == _feedCount) _needsStart = true;
+      rethrow;
+    }
   }
 
   /// set the threshold at which we call the

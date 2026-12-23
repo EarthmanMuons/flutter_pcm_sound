@@ -384,6 +384,7 @@ static PcmEvents PendingEvents(PcmPlayback *playback)
             // start
             OSStatus status = AudioOutputUnitStart(_mAudioUnit);
             if (status != noErr) {
+                [self stopAndDiscardQueue];
                 NSString* message = [NSString stringWithFormat:@"AudioOutputUnitStart failed. OSStatus: %@", @(status)];
                 result([FlutterError errorWithCode:@"AudioUnitError" message:message details:nil]);
                 return;
