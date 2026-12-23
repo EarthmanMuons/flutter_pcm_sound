@@ -1,3 +1,12 @@
+## 3.4.0
+First release of the EarthmanMuons fork, made after the original project was
+archived. Includes the changes upstream made after 3.3.3.
+
+* **[Feature]** Android: choose the audio usage, content type, and legacy stream type in `setup`
+* **[Improve]** iOS: support Swift Package Manager, and drop CocoaPods
+* **[Improve]** Android: compile against Flutter's configured SDK and Java 17
+* **[Remove]** macOS support
+
 ## 3.3.3
 * **[Docs]** update readme
 
