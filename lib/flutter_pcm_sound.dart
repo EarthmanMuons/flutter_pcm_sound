@@ -39,18 +39,6 @@ enum AndroidAudioContentType {
   sonification, // CONTENT_TYPE_SONIFICATION
 }
 
-// Android Documentation: https://developer.android.com/reference/android/media/AudioManager
-enum AndroidLegacyStreamType {
-  voiceCall, // STREAM_VOICE_CALL
-  system, // STREAM_SYSTEM
-  ring, // STREAM_RING
-  music, // STREAM_MUSIC (default)
-  alarm, // STREAM_ALARM
-  notification, // STREAM_NOTIFICATION
-  dtmf, // STREAM_DTMF
-  accessibility, // STREAM_ACCESSIBILITY (API 26+)
-}
-
 class FlutterPcmSound {
   static const MethodChannel _channel = MethodChannel(
     'flutter_pcm_sound/methods',
@@ -72,7 +60,6 @@ class FlutterPcmSound {
   /// [iosAudioCategory] is iOS only.
   /// [androidAudioUsage] is Android only. See [AndroidAudioUsage].
   /// [androidAudioContentType] is Android only. See [AndroidAudioContentType].
-  /// [androidLegacyStreamType] is Android only, used on API < 23. See [AndroidLegacyStreamType].
   static Future<void> setup({
     required int sampleRate,
     required int channelCount,
@@ -81,8 +68,6 @@ class FlutterPcmSound {
     AndroidAudioUsage androidAudioUsage = AndroidAudioUsage.media,
     AndroidAudioContentType androidAudioContentType =
         AndroidAudioContentType.music,
-    AndroidLegacyStreamType androidLegacyStreamType =
-        AndroidLegacyStreamType.music,
   }) async {
     _needsStart = true; // setup discards anything still queued
     return await _invokeMethod('setup', {
@@ -92,7 +77,6 @@ class FlutterPcmSound {
       'ios_allow_background_audio': iosAllowBackgroundAudio,
       'android_audio_usage': androidAudioUsage.name,
       'android_audio_content_type': androidAudioContentType.name,
-      'android_legacy_stream_type': androidLegacyStreamType.name,
     });
   }
 

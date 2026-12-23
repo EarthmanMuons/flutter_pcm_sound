@@ -4,6 +4,8 @@
   buffer
 - **[Fix]** `start` works again after `release` or `setup` discards queued audio
 - **[Remove]** `MajorScale`, which now lives in the example app
+- **[Remove]** Android: `AndroidLegacyStreamType`, which only applied below API
+  23
 
 ## 3.4.1
 

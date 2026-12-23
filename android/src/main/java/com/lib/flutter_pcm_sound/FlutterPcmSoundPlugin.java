@@ -1,13 +1,10 @@
 package com.lib.flutter_pcm_sound;
 
-import android.os.Build;
 import android.media.AudioFormat;
-import android.media.AudioManager;
 import android.media.AudioTrack;
 import android.media.AudioAttributes;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
 
 import androidx.annotation.NonNull;
 
@@ -16,7 +13,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.TimeUnit;
 import java.io.StringWriter;
 import java.io.PrintWriter;
 import java.nio.ByteBuffer;
@@ -44,7 +40,6 @@ public class FlutterPcmSoundPlugin implements
 
     private AudioTrack mAudioTrack;
     private int mNumChannels;
-    private int mMinBufferSize;
     private boolean mDidSetup = false;
 
     private long mFeedThreshold = 8000;
@@ -55,15 +50,6 @@ public class FlutterPcmSoundPlugin implements
     // Thread-safe queue for storing audio samples
     private final LinkedBlockingQueue<ByteBuffer> mSamples = new LinkedBlockingQueue<>();
 
-    // Log level enum (kept for potential future use)
-    private enum LogLevel {
-        NONE,
-        ERROR,
-        STANDARD,
-        VERBOSE
-    }
-
-    private LogLevel mLogLevel = LogLevel.VERBOSE;
 
     @Override
     public void onAttachedToEngine(@NonNull FlutterPluginBinding binding) {
@@ -79,7 +65,6 @@ public class FlutterPcmSoundPlugin implements
     }
 
     @Override
-    @SuppressWarnings("deprecation") // Needed for compatibility with Android < 23
     public void onMethodCall(@NonNull MethodCall call, @NonNull MethodChannel.Result result) {
         try {
             switch (call.method) {
@@ -92,11 +77,9 @@ public class FlutterPcmSoundPlugin implements
                     mNumChannels = call.argument("num_channels");
                     String androidAudioUsage = call.argument("android_audio_usage");
                     String androidAudioContentType = call.argument("android_audio_content_type");
-                    String androidLegacyStreamType = call.argument("android_legacy_stream_type");
 
                     int audioUsage = resolveAudioUsage(androidAudioUsage);
                     int contentType = resolveAudioContentType(androidAudioContentType);
-                    int legacyStreamType = resolveLegacyStreamType(androidLegacyStreamType);
 
                     // Cleanup existing resources if any
                     if (mAudioTrack != null) {
@@ -107,37 +90,27 @@ public class FlutterPcmSoundPlugin implements
                         AudioFormat.CHANNEL_OUT_STEREO :
                         AudioFormat.CHANNEL_OUT_MONO;
 
-                    mMinBufferSize = AudioTrack.getMinBufferSize(
+                    int minBufferSize = AudioTrack.getMinBufferSize(
                         sampleRate, channelConfig, AudioFormat.ENCODING_PCM_16BIT);
 
-                    if (mMinBufferSize == AudioTrack.ERROR || mMinBufferSize == AudioTrack.ERROR_BAD_VALUE) {
+                    if (minBufferSize == AudioTrack.ERROR || minBufferSize == AudioTrack.ERROR_BAD_VALUE) {
                         result.error("AudioTrackError", "Invalid buffer size.", null);
                         return;
                     }
 
-                    if (Build.VERSION.SDK_INT >= 23) { // Android 6 (Marshmallow) and above
-                        mAudioTrack = new AudioTrack.Builder()
-                            .setAudioAttributes(new AudioAttributes.Builder()
-                                    .setUsage(audioUsage)
-                                    .setContentType(contentType)
-                                    .build())
-                            .setAudioFormat(new AudioFormat.Builder()
-                                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                                    .setSampleRate(sampleRate)
-                                    .setChannelMask(channelConfig)
-                                    .build())
-                            .setBufferSizeInBytes(mMinBufferSize)
-                            .setTransferMode(AudioTrack.MODE_STREAM)
-                            .build();
-                    } else {
-                        mAudioTrack = new AudioTrack(
-                            legacyStreamType,
-                            sampleRate,
-                            channelConfig,
-                            AudioFormat.ENCODING_PCM_16BIT,
-                            mMinBufferSize,
-                            AudioTrack.MODE_STREAM);
-                    }
+                    mAudioTrack = new AudioTrack.Builder()
+                        .setAudioAttributes(new AudioAttributes.Builder()
+                                .setUsage(audioUsage)
+                                .setContentType(contentType)
+                                .build())
+                        .setAudioFormat(new AudioFormat.Builder()
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                .setSampleRate(sampleRate)
+                                .setChannelMask(channelConfig)
+                                .build())
+                        .setBufferSizeInBytes(minBufferSize)
+                        .setTransferMode(AudioTrack.MODE_STREAM)
+                        .build();
 
                     if (mAudioTrack.getState() != AudioTrack.STATE_INITIALIZED) {
                         result.error("AudioTrackError", "AudioTrack initialization failed.", null);
@@ -338,24 +311,6 @@ public class FlutterPcmSoundPlugin implements
             case "sonification": return AudioAttributes.CONTENT_TYPE_SONIFICATION;
             case "music":
             default:             return AudioAttributes.CONTENT_TYPE_MUSIC;
-        }
-    }
-
-    @SuppressWarnings("deprecation")
-    private int resolveLegacyStreamType(String value) {
-        if (value == null) return AudioManager.STREAM_MUSIC;
-        switch (value) {
-            case "voiceCall":    return AudioManager.STREAM_VOICE_CALL;
-            case "system":       return AudioManager.STREAM_SYSTEM;
-            case "ring":         return AudioManager.STREAM_RING;
-            case "alarm":        return AudioManager.STREAM_ALARM;
-            case "notification": return AudioManager.STREAM_NOTIFICATION;
-            case "dtmf":         return AudioManager.STREAM_DTMF;
-            case "accessibility":
-                if (Build.VERSION.SDK_INT >= 26) return AudioManager.STREAM_ACCESSIBILITY;
-                return AudioManager.STREAM_MUSIC;
-            case "music":
-            default:             return AudioManager.STREAM_MUSIC;
         }
     }
 }
