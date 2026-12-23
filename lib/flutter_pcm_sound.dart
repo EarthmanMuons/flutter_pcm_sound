@@ -85,6 +85,7 @@ class FlutterPcmSound {
     AndroidLegacyStreamType androidLegacyStreamType =
         AndroidLegacyStreamType.music,
   }) async {
+    _needsStart = true; // setup discards anything still queued
     return await _invokeMethod('setup', {
       'sample_rate': sampleRate,
       'num_channels': channelCount,
@@ -100,7 +101,8 @@ class FlutterPcmSound {
   static Future<void> feed(PcmArrayInt16 buffer) async {
     if (_needsStart && buffer.count != 0) _needsStart = false;
     return await _invokeMethod('feed', {
-      'buffer': buffer.bytes.buffer.asUint8List(),
+      // The bytes may be a view into a larger buffer, so send only that part.
+      'buffer': Uint8List.sublistView(buffer.bytes),
     });
   }
 
@@ -137,6 +139,7 @@ class FlutterPcmSound {
 
   /// release all audio resources
   static Future<void> release() async {
+    _needsStart = true; // release discards anything still queued
     return await _invokeMethod('release');
   }
 

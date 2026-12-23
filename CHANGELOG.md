@@ -1,3 +1,9 @@
+## Unreleased
+
+- **[Fix]** `feed` sends only the viewed samples when given a view into a larger
+  buffer
+- **[Fix]** `start` works again after `release` or `setup` discards queued audio
+
 ## 3.4.1
 
 - **[Fix]** iOS: run audio session and audio unit calls off the main thread, so

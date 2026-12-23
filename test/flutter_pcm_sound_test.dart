@@ -41,6 +41,33 @@ void main() {
     expect(Int16List.sublistView(Uint8List.fromList(buffer)), [1, -2]);
   });
 
+  test('feed sends only the viewed part of a larger buffer', () async {
+    final samples = Int16List.fromList([1, 2, 3, 4]);
+    await FlutterPcmSound.feed(
+      PcmArrayInt16(bytes: ByteData.sublistView(samples, 1, 3)),
+    );
+
+    final buffer = (calls.single.arguments as Map)['buffer'] as Uint8List;
+    expect(Int16List.sublistView(Uint8List.fromList(buffer)), [2, 3]);
+  });
+
+  for (final (name, discard) in [
+    ('release', FlutterPcmSound.release),
+    ('setup', () => FlutterPcmSound.setup(sampleRate: 44100, channelCount: 1)),
+  ]) {
+    test('start asks for samples after $name discards the queue', () async {
+      final requests = <int>[];
+      FlutterPcmSound.setFeedCallback(requests.add);
+      addTearDown(() => FlutterPcmSound.setFeedCallback(null));
+
+      await FlutterPcmSound.feed(PcmArrayInt16.zeros(count: 8));
+      await discard();
+
+      expect(FlutterPcmSound.start(), isTrue);
+      expect(requests, [0]);
+    });
+  }
+
   test('start asks for samples only when nothing is playing', () async {
     final requests = <int>[];
     FlutterPcmSound.setFeedCallback(requests.add);
