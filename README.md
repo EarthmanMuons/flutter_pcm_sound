@@ -1,16 +1,22 @@
-## Update: NO LONGER MAINTAINED!
-
-This package is no longer maintained. 
-
----
-
-[![pub package](https://img.shields.io/pub/v/flutter_pcm_sound.svg)](https://pub.dartlang.org/packages/flutter_pcm_sound)
-
 <p align="center">
-    <img alt="Logo" src="https://github.com/chipweinberger/flutter_pcm_sound/blob/master/site/logo.png?raw=true" style="height: 300px;" />
+    <img alt="Logo" src="site/logo.png" style="height: 300px;" />
 </p>
 
 Send real-time PCM audio (16-bit integer) to your device speakers, from your Flutter app!
+
+This is a maintained fork of [chipweinberger/flutter_pcm_sound](https://github.com/chipweinberger/flutter_pcm_sound), which was archived in October 2026.
+
+## Installation
+
+This fork is not published to pub.dev. Depend on a tagged release:
+
+```yaml
+dependencies:
+  flutter_pcm_sound:
+    git:
+      url: https://github.com/EarthmanMuons/flutter_pcm_sound.git
+      ref: v3.4.0
+```
 
 ## No Dependencies
 
@@ -198,10 +204,6 @@ FlutterPcmSound.setFeedCallback(onFeed);
 FlutterPcmSound.start(); // for convenience. Equivalent to calling onFeed(0);
 ```
 
-## ⭐ Stars ⭐
-
-Please star this repo & on [pub.dev](https://pub.dev/packages/flutter_pcm_sound). We all benefit from having a larger community.
-
 ## Example App
 
 Enable the platforms you need.
@@ -214,6 +216,3 @@ flutter config --enable-ios
 flutter create .
 flutter run
 ```
-
-
-
