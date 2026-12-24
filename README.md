@@ -60,6 +60,9 @@ Your feed callback is invoked _once_ for each of these events:
 `remainingFrames` counts frames still queued in the plugin. The device keeps a
 small buffer of its own, so the last of them may not have been heard yet.
 
+Neither event fires when an interruption discards the queue. See
+[Interruptions](#interruptions).
+
 **Note:** _once_ means once per `feed()` — every time you feed new data, the
 plugin will trigger another low-buffer or zero event when necessary.
 
@@ -90,6 +93,7 @@ rate, using a Dart timer.
 
 ```dart
 import 'dart:async';
+import 'package:flutter/services.dart';
 import 'package:flutter_pcm_sound/flutter_pcm_sound.dart';
 
 typedef FeedCallback = List<int> Function(int remainingFrames);
@@ -144,13 +148,18 @@ class FlutterPcmTimer {
       }
     });
 
+    FlutterPcmSound.setInterruptionCallback((interruption) {
+      _lastEventFrames = 0; // the queue was discarded
+      if (interruption == PcmInterruption.ended) stop();
+    });
+
     _isSetup = true;
   }
 
   static void setFeedCallback(FeedCallback? cb) => _onFeed = cb;
 
   static void start() {
-    if (!_isSetup) throw StateError('Call SoundTimer.setup(...) first.');
+    if (!_isSetup) throw StateError('Call FlutterPcmTimer.setup(...) first.');
     if (_playing) return;
 
     _playing = true;
@@ -179,7 +188,12 @@ class FlutterPcmTimer {
     if (samples.isEmpty) return;
 
     if (!_playing) return; // guard before async
-    await FlutterPcmSound.feed(PcmArrayInt16.fromList(samples));
+    try {
+      await FlutterPcmSound.feed(PcmArrayInt16.fromList(samples));
+    } on PlatformException catch (e) {
+      // Later ticks try again until playback can continue.
+      if (e.code != 'Suspended') rethrow;
+    }
   }
 
   static int _estimatedRemainingFramesNow() {
@@ -206,9 +220,17 @@ background unless `iosAllowBackgroundAudio` is set. The queue is discarded, and
 `feed` throws a `PlatformException` with the code `Suspended` until playback can
 continue.
 
-Use `setInterruptionCallback` to follow this. When it reports
-`PcmInterruption.endedShouldResume`, feed samples that suit the current moment,
-or call `start()`.
+The feed callback is not invoked when playback is interrupted or when it can
+continue, so an app that relies on it alone stays silent afterward. Use
+`setInterruptionCallback` to follow both:
+
+- `PcmInterruption.began`: playback stopped, and the queue was discarded.
+- `PcmInterruption.endedShouldResume`: iOS recommends resuming. Feed samples
+  that suit the current moment, or call `start()`.
+- `PcmInterruption.ended`: playback can continue, but iOS does not recommend
+  resuming by itself. Wait for the user to start it again.
+
+Playback continues while the app is only inactive, such as under Control Center.
 
 ## One-Pedal Driving
 
@@ -243,6 +265,9 @@ void onFeed(int remainingFrames) async {
 await FlutterPcmSound.setup(sampleRate: 44100, channelCount: 1);
 await FlutterPcmSound.setFeedThreshold(8000);
 FlutterPcmSound.setFeedCallback(onFeed);
+FlutterPcmSound.setInterruptionCallback((interruption) {
+    if (interruption == PcmInterruption.endedShouldResume) FlutterPcmSound.start();
+});
 FlutterPcmSound.start(); // for convenience. Equivalent to calling onFeed(0);
 ```
 
