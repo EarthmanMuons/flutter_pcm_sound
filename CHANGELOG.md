@@ -1,4 +1,4 @@
-## Unreleased
+## 4.0.0
 
 - **[Fix]** iOS: keep playing while the app is inactive
 - **[Improve]** iOS: when interrupted or in the background, discard queued audio
